@@ -6243,12 +6243,19 @@ void test_nghttp2_session_upgrade2(void) {
       .value = 4095,
     },
   };
+  static const nghttp2_settings_entry hd_iv[] = {
+    {
+      .settings_id = NGHTTP2_SETTINGS_HEADER_TABLE_SIZE,
+      .value = 65536,
+    },
+  };
   nghttp2_stream *stream;
   nghttp2_outbound_item *item;
   nghttp2_ssize rv;
   nghttp2_bufs bufs;
   nghttp2_buf *buf;
   nghttp2_hd_deflater deflater;
+  nghttp2_frame_hd hd;
   nghttp2_mem *mem;
 
   mem = nghttp2_mem_default();
@@ -6277,6 +6284,11 @@ void test_nghttp2_session_upgrade2(void) {
   assert_int32(NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE, ==,
                item->frame.settings.iv[1].settings_id);
   assert_uint32(4095, ==, item->frame.settings.iv[1].value);
+  /* 101 response is implicit acknowledgement of the settings.  They
+     are applied without SETTINGS ACK. */
+  assert_uint32(1, ==, session->local_settings.max_concurrent_streams);
+  assert_uint32(4095, ==, session->local_settings.initial_window_size);
+  assert_int32(4095, ==, stream->local_window_size);
 
   /* Call nghttp2_session_upgrade2() again is error */
   assert_int(NGHTTP2_ERR_PROTO, ==,
@@ -6314,6 +6326,62 @@ void test_nghttp2_session_upgrade2(void) {
   nghttp2_session_del(session);
 
   nghttp2_bufs_reset(&bufs);
+
+  /* Make sure that response from server which makes use of the
+     settings sent in HTTP2-Settings can be received before SETTINGS
+     ACK */
+  settings_payloadlen = (size_t)nghttp2_pack_settings_payload2(
+    settings_payload, sizeof(settings_payload), hd_iv, 1);
+
+  nghttp2_session_client_new(&session, &callbacks, NULL);
+
+  assert_int(0, ==,
+             nghttp2_session_upgrade2(session, settings_payload,
+                                      settings_payloadlen, 0,
+                                      (void *)&callbacks));
+  assert_uint32(65536, ==, session->local_settings.header_table_size);
+  assert_int(0, ==, nghttp2_session_send(session));
+
+  stream = nghttp2_session_get_stream(session, 1);
+
+  /* Server encoder emits dynamic table size update to 65536 */
+  nghttp2_hd_deflate_init2(&deflater, 65536, mem);
+  nghttp2_hd_deflate_change_table_size(&deflater, 65536);
+  rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS, resnv,
+                    ARRLEN(resnv), mem);
+
+  assert_ptrdiff(0, ==, rv);
+
+  buf = &bufs.head->buf;
+
+  rv = nghttp2_session_mem_recv2(session, buf->pos, nghttp2_buf_len(buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(buf), ==, rv);
+  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_OPENED, ==, stream->state);
+  assert_size(65536, ==, session->hd_inflater.ctx.hd_table_bufsize_max);
+  assert_null(nghttp2_session_get_next_ob_item(session));
+
+  /* SETTINGS ACK which comes later is still accepted */
+  nghttp2_frame_hd_init(&hd, 0, NGHTTP2_SETTINGS, NGHTTP2_FLAG_ACK, 0);
+  nghttp2_bufs_reset(&bufs);
+  nghttp2_frame_pack_frame_hd(buf->last, &hd);
+  buf->last += NGHTTP2_FRAME_HDLEN;
+
+  rv = nghttp2_session_mem_recv2(session, buf->pos, nghttp2_buf_len(buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(buf), ==, rv);
+  assert_null(session->inflight_settings_head);
+  assert_uint32(65536, ==, session->local_settings.header_table_size);
+  assert_size(65536, ==, session->hd_inflater.ctx.hd_table_bufsize_max);
+  assert_null(nghttp2_session_get_next_ob_item(session));
+
+  nghttp2_hd_deflate_free(&deflater);
+  nghttp2_session_del(session);
+
+  nghttp2_bufs_reset(&bufs);
+
+  settings_payloadlen = (size_t)nghttp2_pack_settings_payload2(
+    settings_payload, sizeof(settings_payload), iv, 2);
 
   /* Check server side */
   nghttp2_session_server_new(&session, &callbacks, NULL);

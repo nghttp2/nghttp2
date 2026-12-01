@@ -8238,6 +8238,15 @@ static int nghttp2_session_upgrade_internal(nghttp2_session *session,
     rv = nghttp2_session_on_settings_received(session, &frame, 1 /* No ACK */);
   } else {
     rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, iv, niv);
+    if (rv == 0) {
+      /* RFC 7540 section 3.2.1 says that 101 response serves as
+         implicit acknowledgement of the settings sent in
+         HTTP2-Settings header field.  Server applies them without
+         waiting for SETTINGS frame from client, and the response to
+         the upgraded request can arrive before SETTINGS ACK.  Apply
+         them to the local settings now. */
+      rv = nghttp2_session_update_local_settings(session, iv, niv);
+    }
   }
   nghttp2_mem_free(mem, iv);
   if (rv != 0) {
