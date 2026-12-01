@@ -1454,6 +1454,7 @@ static int session_allow_incoming_new_stream(nghttp2_session *session) {
  */
 static int session_is_closing(nghttp2_session *session) {
   return (session->goaway_flags & NGHTTP2_GOAWAY_TERM_ON_SEND) != 0 ||
+         session->iframe.state == NGHTTP2_IB_IGN_ALL ||
          (nghttp2_session_want_read(session) == 0 &&
           nghttp2_session_want_write(session) == 0);
 }
@@ -5764,6 +5765,14 @@ static nghttp2_ssize session_mem_recv(nghttp2_session *session,
   mem = &session->mem;
 
   if (!nghttp2_session_want_read(session)) {
+    /* Once the input is discarded, we lose track of the frame
+       boundary, and are unable to resume reading frames.  Ignore all
+       incoming frames from now on.  This also makes
+       session_is_closing return nonzero, and new request, which makes
+       nghttp2_session_want_read return nonzero again, is not
+       allowed. */
+    iframe->state = NGHTTP2_IB_IGN_ALL;
+
     return (nghttp2_ssize)inlen;
   }
 
@@ -7473,6 +7482,15 @@ int nghttp2_session_want_read(nghttp2_session *session) {
      read incoming frames. */
 
   if (num_active_streams > 0) {
+    return 1;
+  }
+
+  /* Pending request HEADERS opens new stream when it is sent unless
+     GOAWAY has been received.  We have to keep reading incoming
+     frames until then. */
+  if (!session->server && (session->goaway_flags & NGHTTP2_GOAWAY_RECV) == 0 &&
+      nghttp2_outbound_queue_top(&session->ob_syn) &&
+      !session_is_outgoing_concurrent_streams_max(session)) {
     return 1;
   }
 
