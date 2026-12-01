@@ -6792,6 +6792,11 @@ void test_nghttp2_submit_trailer(void) {
   static const nghttp2_session_callbacks callbacks = {
     .send_callback2 = null_send_callback,
   };
+  static const nghttp2_session_callbacks padding_callbacks = {
+    .send_callback2 = null_send_callback,
+    .on_frame_send_callback = on_frame_send_callback,
+    .select_padding_callback2 = select_padding_callback,
+  };
   accumulator acc;
   static const nghttp2_data_provider2 data_prd = {
     .read_callback = no_end_stream_data_source_read_callback,
@@ -6843,6 +6848,29 @@ void test_nghttp2_submit_trailer(void) {
   nghttp2_bufs_free(&bufs);
   nghttp2_frame_headers_free(&frame.headers, mem);
   nghttp2_hd_inflate_free(&inflater);
+  nghttp2_session_del(session);
+
+  /* 0 length DATA frame without END_STREAM must not be sent even if
+     padding is requested. */
+  ud.padlen = 8;
+  ud.frame_send_cb_called = 0;
+  assert_int(0, ==,
+             nghttp2_session_server_new(&session, &padding_callbacks, &ud));
+
+  open_recv_stream2(session, 1, NGHTTP2_STREAM_OPENING);
+  assert_int(
+    0, ==,
+    nghttp2_submit_response2(session, 1, resnv, ARRLEN(resnv), &data_prd));
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int(1, ==, ud.frame_send_cb_called);
+  assert_uint8(NGHTTP2_HEADERS, ==, ud.sent_frame_type);
+
+  assert_int(0, ==,
+             nghttp2_submit_trailer(session, 1, trailernv, ARRLEN(trailernv)));
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int(2, ==, ud.frame_send_cb_called);
+  assert_uint8(NGHTTP2_HEADERS, ==, ud.sent_frame_type);
+
   nghttp2_session_del(session);
 
   /* Specifying stream ID <= 0 is error */
