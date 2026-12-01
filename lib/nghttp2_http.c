@@ -621,21 +621,21 @@ int nghttp2_http_parse_priority(nghttp2_extpri *dest, const uint8_t *value,
 
     switch (key.base[0]) {
     case 'i':
-      if (val.type != SFPARSE_TYPE_BOOLEAN) {
-        return NGHTTP2_ERR_INVALID_ARGUMENT;
+      if (val.type == SFPARSE_TYPE_BOOLEAN) {
+        pri.inc = val.boolean;
+      } else {
+        pri.inc = dest->inc;
       }
-
-      pri.inc = val.boolean;
 
       break;
     case 'u':
-      if (val.type != SFPARSE_TYPE_INTEGER ||
-          val.integer < NGHTTP2_EXTPRI_URGENCY_HIGH ||
-          NGHTTP2_EXTPRI_URGENCY_LOW < val.integer) {
-        return NGHTTP2_ERR_INVALID_ARGUMENT;
+      if (val.type == SFPARSE_TYPE_INTEGER &&
+          NGHTTP2_EXTPRI_URGENCY_HIGH <= val.integer &&
+          val.integer <= NGHTTP2_EXTPRI_URGENCY_LOW) {
+        pri.urgency = (uint32_t)val.integer;
+      } else {
+        pri.urgency = dest->urgency;
       }
-
-      pri.urgency = (uint32_t)val.integer;
 
       break;
     }

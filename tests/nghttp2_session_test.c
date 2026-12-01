@@ -4246,6 +4246,86 @@ void test_nghttp2_session_recv_priority_update(void) {
   assert_uint32(NGHTTP2_PROTOCOL_ERROR, ==, item->frame.goaway.error_code);
 
   nghttp2_session_del(session);
+  nghttp2_bufs_reset(&bufs);
+
+  /* Connection error if prioritized stream ID is 0. */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+
+  session->pending_no_rfc7540_priorities = 1;
+
+  nghttp2_frame_priority_update_init(&frame, 0, (uint8_t *)field_value,
+                                     nghttp2_strlen_lit(field_value));
+
+  nghttp2_frame_pack_priority_update(&bufs, &frame);
+
+  ud.frame_recv_cb_called = 0;
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  assert_int(0, ==, ud.frame_recv_cb_called);
+
+  item = nghttp2_session_get_next_ob_item(session);
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
+  assert_uint32(NGHTTP2_PROTOCOL_ERROR, ==, item->frame.goaway.error_code);
+
+  nghttp2_session_del(session);
+  nghttp2_bufs_reset(&bufs);
+
+  /* Connection error if prioritized stream ID is 0 with reserved bit set. */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+
+  session->pending_no_rfc7540_priorities = 1;
+
+  nghttp2_frame_priority_update_init(&frame, 0, (uint8_t *)field_value,
+                                     nghttp2_strlen_lit(field_value));
+
+  nghttp2_frame_pack_priority_update(&bufs, &frame);
+  bufs.head->buf.pos[NGHTTP2_FRAME_HDLEN] |= 0x80;
+
+  ud.frame_recv_cb_called = 0;
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  assert_int(0, ==, ud.frame_recv_cb_called);
+
+  item = nghttp2_session_get_next_ob_item(session);
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
+  assert_uint32(NGHTTP2_PROTOCOL_ERROR, ==, item->frame.goaway.error_code);
+
+  nghttp2_session_del(session);
+  nghttp2_bufs_reset(&bufs);
+
+  /* PRIORITY_UPDATE ignores invalid priority parameter and preserves valid
+     ones. */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+
+  session->pending_no_rfc7540_priorities = 1;
+
+  nghttp2_frame_priority_update_init(&frame, 1, (uint8_t *)"u=1, i=42",
+                                     nghttp2_strlen_lit("u=1, i=42"));
+
+  nghttp2_frame_pack_priority_update(&bufs, &frame);
+
+  open_recv_stream(session, 1);
+
+  ud.frame_recv_cb_called = 0;
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  assert_int(1, ==, ud.frame_recv_cb_called);
+  assert_uint8(NGHTTP2_PRIORITY_UPDATE, ==, ud.recv_frame_hd.type);
+
+  stream = nghttp2_session_get_stream_raw(session, 1);
+
+  assert_uint32(1, ==, nghttp2_extpri_uint8_urgency(stream->extpri));
+  assert_false(nghttp2_extpri_uint8_inc(stream->extpri));
+
+  nghttp2_session_del(session);
   nghttp2_option_del(option);
   nghttp2_bufs_free(&bufs);
 }
