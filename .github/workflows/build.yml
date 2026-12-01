@@ -649,17 +649,17 @@ jobs:
       run: |
         ver="$NGHTTP2_RELEASE_TAG"
 
-        prev_ver=$(git tag --sort v:refname | grep -v -F -e "${ver}" | \
-                   grep 'v[0-9]\+\.[0-9]\+\.0' | tail -n1)
-
-        ./makerelease.sh "${ver}" "${prev_ver}"
-
         expected_commit=$(git rev-parse "${EXPECTED_RELEASE_SHA}^{commit}")
         actual_commit=$(git rev-parse HEAD)
         if [[ "$actual_commit" != "$expected_commit" ]]; then
           echo "Release checkout does not match the triggering commit" >&2
           exit 1
         fi
+
+        prev_ver=$(git tag --sort v:refname | grep -v -F -e "${ver}" | \
+                   grep 'v[0-9]\+\.[0-9]\+\.0' | tail -n1)
+
+        ./makerelease.sh "${ver}" "${prev_ver}"
       env:
         EXPECTED_RELEASE_SHA: ${{ github.sha }}
         NGHTTP2_SKIP_SIGNING: 1
