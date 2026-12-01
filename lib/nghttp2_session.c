@@ -848,6 +848,14 @@ static uint64_t pq_get_first_cycle(nghttp2_pq *pq) {
   return stream->cycle;
 }
 
+static void session_update_sched_max_cycle(nghttp2_session *session,
+                                           uint32_t urgency, uint64_t cycle) {
+  if (cycle - session->sched[urgency].max_cycle <=
+      NGHTTP2_STREAM_MAX_CYCLE_GAP) {
+    session->sched[urgency].max_cycle = cycle;
+  }
+}
+
 static int session_ob_data_push(nghttp2_session *session,
                                 nghttp2_stream *stream) {
   int rv;
@@ -864,10 +872,20 @@ static int session_ob_data_push(nghttp2_session *session,
 
   pq = &session->sched[urgency].ob_data;
 
+  if (nghttp2_pq_empty(pq)) {
+    session->sched[urgency].max_cycle = 0;
+  }
+
   stream->cycle = pq_get_first_cycle(pq);
   if (inc) {
-    stream->cycle += stream->last_writelen;
+    if (stream->last_writelen) {
+      stream->cycle += stream->last_writelen;
+    } else {
+      stream->cycle = session->sched[urgency].max_cycle;
+    }
   }
+
+  session_update_sched_max_cycle(session, urgency, stream->cycle);
 
   rv = nghttp2_pq_push(pq, &stream->pq_entry);
   if (rv != 0) {
@@ -997,6 +1015,8 @@ static void session_sched_reschedule_stream(nghttp2_session *session,
   nghttp2_pq_remove(pq, &stream->pq_entry);
 
   stream->cycle += penalty;
+
+  session_update_sched_max_cycle(session, urgency, stream->cycle);
 
   rv = nghttp2_pq_push(pq, &stream->pq_entry);
 

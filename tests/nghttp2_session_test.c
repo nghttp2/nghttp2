@@ -130,6 +130,7 @@ static const MunitTest tests[] = {
     test_nghttp2_session_flow_control_reduce_local_initial_window_size),
   munit_void_test(test_nghttp2_session_data_read_temporal_failure),
   munit_void_test(test_nghttp2_session_client_data_share_window),
+  munit_void_test(test_nghttp2_session_client_data_new_stream),
   munit_void_test(test_nghttp2_session_on_stream_close),
   munit_void_test(test_nghttp2_session_on_ctrl_not_send),
   munit_void_test(test_nghttp2_session_get_outbound_queue_size),
@@ -9344,6 +9345,57 @@ void test_nghttp2_session_client_data_share_window(void) {
     NGHTTP2_INITIAL_WINDOW_SIZE -
       (NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE - 2 * NGHTTP2_DATA_PAYLOADLEN),
     ==, nghttp2_session_get_stream_remote_window_size(session, stream_id2));
+
+  nghttp2_session_del(session);
+}
+
+void test_nghttp2_session_client_data_new_stream(void) {
+  nghttp2_session *session;
+  static const nghttp2_session_callbacks callbacks = {
+    .send_callback2 = null_send_callback,
+  };
+  my_user_data ud;
+  nghttp2_data_provider2 data_prd;
+  int32_t stream_id1;
+  size_t i;
+
+  data_prd = (nghttp2_data_provider2){
+    .read_callback = fixed_length_data_source_read_callback,
+  };
+
+  ud.data_source_length = 1024 * 1024;
+
+  nghttp2_session_client_new(&session, &callbacks, &ud);
+
+  /* Connection-level window is the bottleneck, and it is enough to
+     send just one DATA frame. */
+  session->remote_window_size = NGHTTP2_DATA_PAYLOADLEN;
+
+  stream_id1 = nghttp2_submit_request2(session, NULL, NULL, 0, &data_prd, NULL);
+  nghttp2_submit_request2(session, NULL, NULL, 0, &data_prd, NULL);
+
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int32(0, ==, nghttp2_session_get_remote_window_size(session));
+  assert_int32(
+    NGHTTP2_INITIAL_WINDOW_SIZE - NGHTTP2_DATA_PAYLOADLEN, ==,
+    nghttp2_session_get_stream_remote_window_size(session, stream_id1));
+
+  /* New request arrives each time the window opens.  The first stream
+     must get its turn again instead of being overtaken by the new
+     requests that have not sent DATA frame yet indefinitely. */
+  for (i = 0; i < 4; ++i) {
+    nghttp2_submit_request2(session, NULL, NULL, 0, &data_prd, NULL);
+
+    session->remote_window_size = NGHTTP2_DATA_PAYLOADLEN;
+
+    assert_int(0, ==, nghttp2_session_send(session));
+    assert_int32(0, ==, nghttp2_session_get_remote_window_size(session));
+  }
+
+  /* The first stream has sent its 2nd DATA frame. */
+  assert_int32(
+    NGHTTP2_INITIAL_WINDOW_SIZE - 2 * NGHTTP2_DATA_PAYLOADLEN, ==,
+    nghttp2_session_get_stream_remote_window_size(session, stream_id1));
 
   nghttp2_session_del(session);
 }
