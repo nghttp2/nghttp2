@@ -58,11 +58,18 @@ session_is_outgoing_concurrent_streams_max(nghttp2_session *session) {
  * Returns non-zero if the number of incoming opened streams is larger
  * than or equal to
  * local_settings.max_concurrent_streams.
+ *
+ * The streams for which RST_STREAM has been queued, but not sent yet,
+ * are not counted here.  The frames received for those streams are
+ * ignored, and we cannot tell whether the remote endpoint has already
+ * closed them.  Therefore, they cannot be used as the evidence that
+ * the remote endpoint violates the limit.  They are still counted in
+ * session_is_incoming_concurrent_streams_pending_max().
  */
 static int
 session_is_incoming_concurrent_streams_max(nghttp2_session *session) {
   return session->local_settings.max_concurrent_streams <=
-         session->num_incoming_streams;
+         session->num_incoming_streams - session->num_incoming_closing_streams;
 }
 
 /*
@@ -1095,6 +1102,11 @@ int nghttp2_session_add_item(nghttp2_session *session,
     return 0;
   case NGHTTP2_RST_STREAM:
     if (stream) {
+      if (stream->state != NGHTTP2_STREAM_CLOSING &&
+          !(stream->flags & NGHTTP2_STREAM_FLAG_PUSH) &&
+          !nghttp2_session_is_my_stream_id(session, stream->stream_id)) {
+        ++session->num_incoming_closing_streams;
+      }
       stream->state = NGHTTP2_STREAM_CLOSING;
     }
     nghttp2_outbound_queue_push(&session->ob_reg, item);
@@ -1389,6 +1401,9 @@ int nghttp2_session_close_stream(nghttp2_session *session, int32_t stream_id,
       --session->num_outgoing_streams;
     } else {
       --session->num_incoming_streams;
+      if (stream->state == NGHTTP2_STREAM_CLOSING) {
+        --session->num_incoming_closing_streams;
+      }
     }
   }
 
@@ -4106,6 +4121,18 @@ int nghttp2_session_on_request_headers_received(nghttp2_session *session,
   }
 
   if (session_is_incoming_concurrent_streams_pending_max(session)) {
+    /* RST_STREAM is queued for each refused stream.  Count it as a
+       glitch so that remote endpoint cannot grow the outbound queue
+       without bound. */
+    rv = session_update_glitch_ratelim(session);
+    if (rv != 0) {
+      return rv;
+    }
+
+    if (session->iframe.state == NGHTTP2_IB_IGN_ALL) {
+      return 0;
+    }
+
     return session_inflate_handle_invalid_stream(session, frame,
                                                  NGHTTP2_ERR_REFUSED_STREAM);
   }
@@ -5145,7 +5172,8 @@ int nghttp2_session_on_priority_update_received(nghttp2_session *session,
       return session_call_on_frame_received(session, frame);
     }
   } else if (session_detect_idle_stream(session, priority_update->stream_id)) {
-    if (session->num_idle_streams + session->num_incoming_streams >=
+    if (session->num_idle_streams + session->num_incoming_streams -
+          session->num_incoming_closing_streams >=
         session->local_settings.max_concurrent_streams) {
       return session_handle_invalid_connection(
         session, frame, NGHTTP2_ERR_PROTO,

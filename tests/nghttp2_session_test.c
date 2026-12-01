@@ -8569,6 +8569,7 @@ void test_nghttp2_session_max_concurrent_streams(void) {
   nghttp2_frame frame;
   nghttp2_outbound_item *item;
   nghttp2_mem *mem;
+  nghttp2_option *option;
 
   mem = nghttp2_mem_default();
 
@@ -8602,6 +8603,68 @@ void test_nghttp2_session_max_concurrent_streams(void) {
 
   nghttp2_frame_headers_free(&frame.headers, mem);
   nghttp2_session_del(session);
+
+  /* The stream for which RST_STREAM is queued does not count toward
+     ACKed SETTINGS_MAX_CONCURRENT_STREAMS because remote endpoint
+     might have already closed it.  New stream is refused instead of
+     being treated as connection error. */
+  nghttp2_session_server_new(&session, &callbacks, NULL);
+  open_recv_stream(session, 1);
+  session->pending_local_max_concurrent_stream = 1;
+  session->local_settings.max_concurrent_streams = 1;
+
+  assert_int(
+    0, ==,
+    nghttp2_submit_rst_stream(session, NGHTTP2_FLAG_NONE, 1, NGHTTP2_NO_ERROR));
+  assert_size(1, ==, session->num_incoming_streams);
+  assert_size(1, ==, session->num_incoming_closing_streams);
+
+  nghttp2_frame_headers_init(&frame.headers, NGHTTP2_FLAG_END_HEADERS, 3,
+                             NGHTTP2_HCAT_HEADERS, NULL, NULL, 0);
+
+  assert_int(NGHTTP2_ERR_IGN_HEADER_BLOCK, ==,
+             nghttp2_session_on_request_headers_received(session, &frame));
+  assert_false(session->goaway_flags & NGHTTP2_GOAWAY_TERM_ON_SEND);
+  assert_null(nghttp2_session_get_stream(session, 3));
+
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_size(0, ==, session->num_incoming_streams);
+  assert_size(0, ==, session->num_incoming_closing_streams);
+
+  /* After RST_STREAM is sent, ACKed limit is enforced as usual. */
+  open_recv_stream(session, 5);
+  frame.hd.stream_id = 7;
+
+  assert_int(NGHTTP2_ERR_IGN_HEADER_BLOCK, ==,
+             nghttp2_session_on_request_headers_received(session, &frame));
+  assert_true(session->goaway_flags & NGHTTP2_GOAWAY_TERM_ON_SEND);
+
+  nghttp2_frame_headers_free(&frame.headers, mem);
+  nghttp2_session_del(session);
+
+  /* Refused stream is subject to glitch rate limit */
+  nghttp2_option_new(&option);
+  nghttp2_option_set_glitch_rate_limit(option, 0, 0);
+
+  nghttp2_session_server_new2(&session, &callbacks, NULL, option);
+  open_recv_stream(session, 1);
+  session->pending_local_max_concurrent_stream = 1;
+
+  nghttp2_frame_headers_init(&frame.headers, NGHTTP2_FLAG_END_HEADERS, 3,
+                             NGHTTP2_HCAT_HEADERS, NULL, NULL, 0);
+
+  assert_int(0, ==,
+             nghttp2_session_on_request_headers_received(session, &frame));
+  assert_enum(nghttp2_inbound_state, NGHTTP2_IB_IGN_ALL, ==,
+              session->iframe.state);
+
+  item = nghttp2_session_get_next_ob_item(session);
+  assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
+  assert_uint32(NGHTTP2_ENHANCE_YOUR_CALM, ==, item->frame.goaway.error_code);
+
+  nghttp2_frame_headers_free(&frame.headers, mem);
+  nghttp2_session_del(session);
+  nghttp2_option_del(option);
 }
 
 void test_nghttp2_session_stop_data_with_rst_stream(void) {

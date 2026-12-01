@@ -247,6 +247,11 @@ struct nghttp2_session {
   /* The number of incoming streams. This will be capped by
      local_settings.max_concurrent_streams. */
   size_t num_incoming_streams;
+  /* The number of streams counted in num_incoming_streams for which
+     RST_STREAM has been queued, but not sent yet (that is, they are
+     in NGHTTP2_STREAM_CLOSING state).  Remote endpoint might have
+     already closed these streams. */
+  size_t num_incoming_closing_streams;
   /* The number of incoming reserved streams.  This is the number of
      streams in reserved (remote) state.  RFC 7540 does not limit this
      number.  nghttp2 offers
