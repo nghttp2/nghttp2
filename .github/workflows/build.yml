@@ -660,6 +660,12 @@ jobs:
                    grep 'v[0-9]\+\.[0-9]\+\.0' | tail -n1)
 
         ./makerelease.sh "${ver}" "${prev_ver}"
+
+        actual_commit=$(git rev-parse HEAD)
+        if [[ "$actual_commit" != "$expected_commit" ]]; then
+          echo "Release checkout changed while building artifacts" >&2
+          exit 1
+        fi
       env:
         EXPECTED_RELEASE_SHA: ${{ github.sha }}
         NGHTTP2_SKIP_SIGNING: 1
