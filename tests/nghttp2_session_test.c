@@ -168,6 +168,7 @@ static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_session_consume_stream),
   munit_void_test(test_nghttp2_session_consume_connection),
   munit_void_test(test_nghttp2_session_max_header_list_size),
+  munit_void_test(test_nghttp2_session_recv_after_goaway),
   munit_void_test(test_nghttp2_http_mandatory_headers),
   munit_void_test(test_nghttp2_http_content_length),
   munit_void_test(test_nghttp2_http_content_length_mismatch),
@@ -12700,6 +12701,114 @@ void test_nghttp2_session_max_header_list_size(void) {
   nghttp2_session_del(session);
 
   /* Cleanup */
+  nghttp2_bufs_free(&bufs);
+}
+
+void test_nghttp2_session_recv_after_goaway(void) {
+  nghttp2_session *session;
+  static const nghttp2_session_callbacks callbacks = {
+    .send_callback2 = null_send_callback,
+    .on_frame_recv_callback = on_frame_recv_callback,
+    .on_frame_send_callback = on_frame_send_callback,
+    .on_frame_not_send_callback = on_frame_not_send_callback,
+    .on_stream_close_callback = on_stream_close_callback,
+  };
+  my_user_data ud;
+  nghttp2_frame frame;
+  nghttp2_bufs bufs;
+  nghttp2_buf *buf;
+  nghttp2_ssize rv;
+  nghttp2_mem *mem = nghttp2_mem_default();
+
+  frame_pack_bufs_init(&bufs);
+
+  nghttp2_frame_settings_init(&frame.settings, NGHTTP2_FLAG_NONE, NULL, 0);
+  nghttp2_frame_pack_settings(&bufs, &frame.settings);
+  nghttp2_frame_settings_free(&frame.settings, mem);
+
+  buf = &bufs.head->buf;
+
+  /* Client keeps reading frames after sending GOAWAY if there is a
+     pending request, which opens new stream later. */
+  nghttp2_session_client_new(&session, &callbacks, &ud);
+
+  assert_int32(
+    1, ==,
+    nghttp2_submit_request2(session, NULL, reqnv, ARRLEN(reqnv), NULL, NULL));
+  assert_int(0, ==,
+             nghttp2_submit_goaway(session, NGHTTP2_FLAG_NONE, 0,
+                                   NGHTTP2_NO_ERROR, NULL, 0));
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int32(
+    3, ==,
+    nghttp2_submit_request2(session, NULL, reqnv, ARRLEN(reqnv), NULL, NULL));
+  assert_int(0, ==, nghttp2_session_close_stream(session, 1, NGHTTP2_NO_ERROR));
+
+  assert_true(nghttp2_session_want_read(session));
+  assert_true(nghttp2_session_want_write(session));
+
+  ud.frame_recv_cb_called = 0;
+  rv = nghttp2_session_mem_recv2(session, buf->pos, nghttp2_buf_len(buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(buf), ==, rv);
+  assert_int(1, ==, ud.frame_recv_cb_called);
+  assert_enum(nghttp2_inbound_state, NGHTTP2_IB_READ_HEAD, ==,
+              session->iframe.state);
+
+  ud.frame_not_send_cb_called = 0;
+
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int(0, ==, ud.frame_not_send_cb_called);
+  assert_not_null(nghttp2_session_get_stream(session, 3));
+  assert_true(nghttp2_session_want_read(session));
+
+  nghttp2_session_del(session);
+
+  /* Without a pending request, incoming data is discarded.  After
+     that, new request is not allowed because we are unable to resume
+     reading frames. */
+  nghttp2_session_client_new(&session, &callbacks, &ud);
+
+  assert_int32(
+    1, ==,
+    nghttp2_submit_request2(session, NULL, reqnv, ARRLEN(reqnv), NULL, NULL));
+  assert_int(0, ==,
+             nghttp2_submit_goaway(session, NGHTTP2_FLAG_NONE, 0,
+                                   NGHTTP2_NO_ERROR, NULL, 0));
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int(0, ==, nghttp2_session_close_stream(session, 1, NGHTTP2_NO_ERROR));
+
+  assert_false(nghttp2_session_want_read(session));
+  assert_false(nghttp2_session_want_write(session));
+
+  ud.frame_recv_cb_called = 0;
+  rv = nghttp2_session_mem_recv2(session, buf->pos, nghttp2_buf_len(buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(buf), ==, rv);
+  assert_int(0, ==, ud.frame_recv_cb_called);
+  assert_enum(nghttp2_inbound_state, NGHTTP2_IB_IGN_ALL, ==,
+              session->iframe.state);
+  assert_false(nghttp2_session_check_request_allowed(session));
+
+  assert_int32(
+    3, ==,
+    nghttp2_submit_request2(session, NULL, reqnv, ARRLEN(reqnv), NULL, NULL));
+
+  ud.frame_not_send_cb_called = 0;
+  ud.stream_close_cb_called = 0;
+
+  assert_int(0, ==, nghttp2_session_send(session));
+  assert_int(1, ==, ud.frame_not_send_cb_called);
+  assert_uint8(NGHTTP2_HEADERS, ==, ud.not_sent_frame_type);
+  assert_int(NGHTTP2_ERR_START_STREAM_NOT_ALLOWED, ==, ud.not_sent_error);
+  assert_int(1, ==, ud.stream_close_cb_called);
+  assert_uint32(NGHTTP2_REFUSED_STREAM, ==, ud.stream_close_error_code);
+  assert_null(nghttp2_session_get_stream(session, 3));
+  assert_false(nghttp2_session_want_read(session));
+  assert_false(nghttp2_session_want_write(session));
+
+  nghttp2_session_del(session);
+
   nghttp2_bufs_free(&bufs);
 }
 
