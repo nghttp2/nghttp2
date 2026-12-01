@@ -4278,9 +4278,11 @@ nghttp2_session_create_idle_stream(nghttp2_session *session, int32_t stream_id,
  * |settings_payload|.  The |settings_payload| is unpacked and its
  * setting values will be submitted using `nghttp2_submit_settings()`.
  * This means that the client application code does not need to submit
- * SETTINGS by itself.  The stream with stream ID=1 is opened and the
- * |stream_user_data| is used for its stream_user_data.  The opened
- * stream becomes half-closed (local) state.
+ * SETTINGS by itself.  Because 101 response serves as implicit
+ * acknowledgement of these settings, they take effect immediately
+ * without waiting for SETTINGS ACK.  The stream with stream ID=1 is
+ * opened and the |stream_user_data| is used for its stream_user_data.
+ * The opened stream becomes half-closed (local) state.
  *
  * If called from server side, the |settings_payload| must be the
  * value received in ``HTTP2-Settings`` header field and must be
@@ -4319,9 +4321,11 @@ NGHTTP2_EXTERN int nghttp2_session_upgrade(nghttp2_session *session,
  * |settings_payload|.  The |settings_payload| is unpacked and its
  * setting values will be submitted using `nghttp2_submit_settings()`.
  * This means that the client application code does not need to submit
- * SETTINGS by itself.  The stream with stream ID=1 is opened and the
- * |stream_user_data| is used for its stream_user_data.  The opened
- * stream becomes half-closed (local) state.
+ * SETTINGS by itself.  Because 101 response serves as implicit
+ * acknowledgement of these settings, they take effect immediately
+ * without waiting for SETTINGS ACK.  The stream with stream ID=1 is
+ * opened and the |stream_user_data| is used for its stream_user_data.
+ * The opened stream becomes half-closed (local) state.
  *
  * If called from server side, the |settings_payload| must be the
  * value received in ``HTTP2-Settings`` header field and must be
