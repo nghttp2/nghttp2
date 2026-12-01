@@ -218,6 +218,9 @@ struct nghttp2_session {
      9218 extensible prioritization scheme. */
   struct {
     nghttp2_pq ob_data;
+    /* Maximum cycle set to this urgency level since ob_data is
+       emptied. */
+    uint64_t max_cycle;
   } sched[NGHTTP2_EXTPRI_URGENCY_LEVELS];
   nghttp2_active_outbound_item aob;
   nghttp2_inbound_frame iframe;
