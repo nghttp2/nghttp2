@@ -778,12 +778,13 @@ std::expected<void, Error> Downstream::end_upload_data() {
 
 void Downstream::rewrite_location_response_header(
   std::string_view upstream_scheme) {
-  auto hd = resp_.fs.header(http2::HD_LOCATION);
-  if (!hd) {
+  if (request_downstream_host_.empty() || req_.authority.empty() ||
+      resp_.http_status / 100 == 1) {
     return;
   }
 
-  if (request_downstream_host_.empty() || req_.authority.empty()) {
+  auto hd = resp_.fs.header(http2::HD_LOCATION);
+  if (!hd) {
     return;
   }
 
