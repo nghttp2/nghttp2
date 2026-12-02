@@ -1936,7 +1936,7 @@ std::expected<void, Error> Http2Session::read_clear() {
     }
   }
 
-  return write_clear();
+  return do_write();
 }
 
 std::expected<void, Error> Http2Session::write_clear() {
@@ -2047,7 +2047,7 @@ std::expected<void, Error> Http2Session::read_tls() {
   // data has already been read into SSL object.
   conn_.handle_tls_pending_read();
 
-  return write_tls();
+  return do_write();
 }
 
 std::expected<void, Error> Http2Session::write_tls() {
