@@ -353,7 +353,6 @@ void copy_headers_to_nva_internal(std::vector<nghttp2_nv> &nva,
       continue;
     }
     switch (kv->token) {
-    case HD_COOKIE:
     case HD_CONNECTION:
     case HD_HOST:
     case HD_HTTP2_SETTINGS:
@@ -364,6 +363,11 @@ void copy_headers_to_nva_internal(std::vector<nghttp2_nv> &nva,
     case HD_TRANSFER_ENCODING:
     case HD_UPGRADE:
       continue;
+    case HD_COOKIE:
+      if (!(flags & HDOP_ADD_COOKIE)) {
+        continue;
+      }
+      break;
     case HD_EARLY_DATA:
       if (flags & HDOP_STRIP_EARLY_DATA) {
         continue;

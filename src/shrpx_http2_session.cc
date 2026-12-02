@@ -1234,7 +1234,7 @@ int on_frame_recv_callback(nghttp2_session *session, const nghttp2_frame *frame,
   }
   case NGHTTP2_SETTINGS: {
     if ((frame->hd.flags & NGHTTP2_FLAG_ACK) == 0) {
-      if (!http2session->on_settings_received(frame)) {
+      if (!http2session->on_settings_received()) {
         return NGHTTP2_ERR_CALLBACK_FAILURE;
       }
 
@@ -1586,6 +1586,7 @@ std::expected<void, Error> Http2Session::connection_made() {
   }
 
   auto config = get_config();
+  auto &httpconf = config->http;
   auto &http2conf = config->http2;
 
   rv = nghttp2_session_client_new2(&session_, http2conf.downstream.callbacks,
@@ -1595,8 +1596,8 @@ std::expected<void, Error> Http2Session::connection_made() {
     return std::unexpected{Error::HTTP2};
   }
 
-  std::array<nghttp2_settings_entry, 5> entry;
-  size_t nentry = 4;
+  std::array<nghttp2_settings_entry, 6> entry;
+  size_t nentry = 5;
   entry[0].settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS;
   entry[0].value =
     static_cast<uint32_t>(http2conf.downstream.max_concurrent_streams);
@@ -1609,6 +1610,11 @@ std::expected<void, Error> Http2Session::connection_made() {
 
   entry[3].settings_id = NGHTTP2_SETTINGS_ENABLE_PUSH;
   entry[3].value = 0;
+
+  entry[4].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
+  entry[4].value = static_cast<uint32_t>(
+    http::compute_max_header_list_size(httpconf.response_header_field_buffer,
+                                       httpconf.max_response_header_fields));
 
   if (http2conf.downstream.decoder_dynamic_table_size !=
       NGHTTP2_DEFAULT_HEADER_TABLE_SIZE) {
@@ -1930,7 +1936,7 @@ std::expected<void, Error> Http2Session::read_clear() {
     }
   }
 
-  return write_clear();
+  return do_write();
 }
 
 std::expected<void, Error> Http2Session::write_clear() {
@@ -2041,7 +2047,7 @@ std::expected<void, Error> Http2Session::read_tls() {
   // data has already been read into SSL object.
   conn_.handle_tls_pending_read();
 
-  return write_tls();
+  return do_write();
 }
 
 std::expected<void, Error> Http2Session::write_tls() {
@@ -2206,8 +2212,7 @@ void Http2Session::check_retire() {
 
 const Address *Http2Session::get_raddr() const { return raddr_; }
 
-std::expected<void, Error>
-Http2Session::on_settings_received(const nghttp2_frame *frame) {
+std::expected<void, Error> Http2Session::on_settings_received() {
   // TODO This effectively disallows nghttpx to change its behaviour
   // based on the 2nd SETTINGS.
   if (settings_recved_) {
@@ -2216,13 +2221,9 @@ Http2Session::on_settings_received(const nghttp2_frame *frame) {
 
   settings_recved_ = true;
 
-  for (size_t i = 0; i < frame->settings.niv; ++i) {
-    auto &ent = frame->settings.iv[i];
-    if (ent.settings_id == NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL) {
-      allow_connect_proto_ = true;
-      break;
-    }
-  }
+  allow_connect_proto_ =
+    nghttp2_session_get_remote_settings(
+      session_, NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL) == 1;
 
   return submit_pending_requests();
 }

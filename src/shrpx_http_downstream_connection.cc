@@ -1564,6 +1564,16 @@ HttpDownstreamConnection::process_input(std::span<const uint8_t> data) {
     return std::unexpected{Error::DCONN_CANCELED};
   }
 
+  if (!downstream_->get_request_header_sent()) {
+    // Close the connection if we get something before sending
+    // headers.
+    if (log_enabled(INFO)) {
+      Log{INFO, this} << "Received data before sending header fields";
+    }
+
+    return std::unexpected{Error::RECV_EOF};
+  }
+
   auto htperr = llhttp_execute(
     &response_htp_, reinterpret_cast<const char *>(data.data()), data.size());
   auto nproc = htperr == HPE_OK

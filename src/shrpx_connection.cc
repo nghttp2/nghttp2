@@ -218,6 +218,19 @@ std::expected<void, Error> Connection::tls_handshake() {
         }
         break;
       }
+
+      if (tls.earlybuf.rleft()) {
+        if (tlsconf.no_postpone_early_data) {
+          rv = 1;
+          break;
+        }
+
+        if (log_enabled(INFO)) {
+          Log{INFO} << "tls: handshake is still in progress";
+        }
+
+        return std::unexpected{Error::TLS_HANDSHAKE_INPROGRESS};
+      }
     }
   }
 #elif defined(NGHTTP2_OPENSSL_IS_WOLFSSL) && defined(WOLFSSL_EARLY_DATA)
@@ -266,6 +279,19 @@ std::expected<void, Error> Connection::tls_handshake() {
           rv = SSL_do_handshake(tls.ssl);
         }
         break;
+      }
+
+      if (tls.earlybuf.rleft()) {
+        if (tlsconf.no_postpone_early_data) {
+          rv = 1;
+          break;
+        }
+
+        if (log_enabled(INFO)) {
+          Log{INFO} << "tls: handshake is still in progress";
+        }
+
+        return std::unexpected{Error::TLS_HANDSHAKE_INPROGRESS};
       }
     }
   }

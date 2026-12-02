@@ -903,8 +903,18 @@ std::expected<void, Error> HttpsUpstream::resume_read(IOCtrlReason reason,
     // are not notified by readcb until new data arrive.
     llhttp_resume(&htp_);
 
-    auto conn = handler_->get_connection();
-    ev_feed_event(conn->loop, &conn->rev, EV_READ);
+    // If input buffer is empty, there is nothing to process, and
+    // readcb is called when new data arrive.  Do not feed read event
+    // in that case.  Otherwise, because this function is called each
+    // time backend drains request buffer, and reading request body
+    // signals backend write, they keep invoking each other without
+    // returning to event loop as long as client keeps sending data.
+    auto rb = handler_->get_rb();
+    if (rb->chunk_avail() && rb->rleft()) {
+      auto conn = handler_->get_connection();
+      ev_feed_event(conn->loop, &conn->rev, EV_READ);
+    }
+
     return {};
   }
 

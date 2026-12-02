@@ -422,7 +422,7 @@ std::expected<void, Error> LiveCheck::tls_handshake() {
 std::expected<void, Error> LiveCheck::read_tls() {
   conn_.last_read = std::chrono::steady_clock::now();
 
-  std::array<uint8_t, 4_k> rawbuf;
+  std::array<uint8_t, 16_k> rawbuf;
   auto buf = std::span{rawbuf};
 
   ERR_clear_error();
@@ -495,7 +495,7 @@ std::expected<void, Error> LiveCheck::write_tls() {
 std::expected<void, Error> LiveCheck::read_clear() {
   conn_.last_read = std::chrono::steady_clock::now();
 
-  std::array<uint8_t, 4_k> rawbuf;
+  std::array<uint8_t, 16_k> rawbuf;
   auto buf = std::span{rawbuf};
 
   for (auto i = 0UZ; i < MAX_READ_PER_EVENT; ++i) {

@@ -189,6 +189,34 @@ void test_http2_copy_headers_to_nva(void) {
 
   http2::copy_headers_to_nva(nva, headers2, http2::HDOP_STRIP_ALL);
   assert_true(nva.empty());
+
+  static auto cookie_headers = std::vector<HeaderRef>{
+    {"cookie"sv, "foo=bar"sv, false, http2::HD_COOKIE},
+    {"foo"sv, "bar"sv, false},
+  };
+
+  nva.clear();
+  http2::copy_headers_to_nva(nva, cookie_headers, http2::HDOP_ADD_COOKIE);
+
+  assert_eq(cookie_headers,
+            nva | std::ranges::views::transform([](auto &nv) {
+              return HeaderRef{as_string_view(nv.name, nv.namelen),
+                               as_string_view(nv.value, nv.valuelen),
+                               (nv.flags & NGHTTP2_NV_FLAG_NO_INDEX) != 0};
+            }) |
+              std::ranges::to<std::vector>());
+
+  nva.clear();
+  http2::copy_headers_to_nva(nva, cookie_headers, http2::HDOP_NONE);
+
+  assert_eq(cookie_headers | std::ranges::views::drop(1) |
+              std::ranges::to<std::vector>(),
+            nva | std::ranges::views::transform([](auto &nv) {
+              return HeaderRef{as_string_view(nv.name, nv.namelen),
+                               as_string_view(nv.value, nv.valuelen),
+                               (nv.flags & NGHTTP2_NV_FLAG_NO_INDEX) != 0};
+            }) |
+              std::ranges::to<std::vector>());
 }
 
 void test_http2_build_http1_headers_from_headers(void) {

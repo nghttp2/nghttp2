@@ -96,13 +96,6 @@ void mcpool_clear_cb(struct ev_loop *loop, ev_timer *w, int revents) {
 } // namespace
 
 namespace {
-void proc_wev_cb(struct ev_loop *loop, ev_timer *w, int revents) {
-  auto worker = static_cast<Worker *>(w->data);
-  worker->process_events();
-}
-} // namespace
-
-namespace {
 void disable_listener_cb(struct ev_loop *loop, ev_timer *w, int revent) {
   auto worker = static_cast<Worker *>(w->data);
 
@@ -210,9 +203,6 @@ Worker::Worker(struct ev_loop *loop, SSL_CTX *sv_ssl_ctx, SSL_CTX *cl_ssl_ctx,
 
   ev_timer_init(&mcpool_clear_timer_, mcpool_clear_cb, 0., 0.);
   mcpool_clear_timer_.data = this;
-
-  ev_timer_init(&proc_wev_timer_, proc_wev_cb, 0., 0.);
-  proc_wev_timer_.data = this;
 
   ev_timer_init(&disable_listener_timer_, disable_listener_cb, 0., 0.);
   disable_listener_timer_.data = this;
@@ -457,7 +447,6 @@ void Worker::replace_downstream_config(
 Worker::~Worker() {
   ev_async_stop(loop_, &w_);
   ev_timer_stop(loop_, &mcpool_clear_timer_);
-  ev_timer_stop(loop_, &proc_wev_timer_);
   ev_timer_stop(loop_, &disable_listener_timer_);
 }
 
@@ -502,6 +491,13 @@ bool Worker::send(WorkerEvent event) {
       return false;
     }
 
+#ifdef ENABLE_HTTP3
+    // Drop QUIC packet if the queue size exceeds the limit.
+    if (event.type == WorkerEventType::QUIC_PKT_FORWARD && q_.size() >= 1024) {
+      return true;
+    }
+#endif // ENABLE_HTTP3
+
     q_.emplace_back(std::move(event));
   }
 
@@ -511,86 +507,78 @@ bool Worker::send(WorkerEvent event) {
 }
 
 void Worker::process_events() {
-  WorkerEvent wev;
+  std::vector<WorkerEvent> q;
+
   {
     std::lock_guard<std::mutex> g(m_);
-
-    // Process event one at a time.
-
-    if (q_.empty()) {
-      ev_timer_stop(loop_, &proc_wev_timer_);
-      return;
-    }
-
-    wev = std::move(q_.front());
-    q_.pop_front();
+    q.swap(q_);
   }
-
-  ev_timer_start(loop_, &proc_wev_timer_);
 
   auto config = get_config();
 
-  switch (wev.type) {
-  case WorkerEventType::REOPEN_LOG:
-    Log{NOTICE, this} << "Reopening log files: worker process (thread " << this
-                      << ")";
+  for (auto &wev : q) {
+    switch (wev.type) {
+    case WorkerEventType::REOPEN_LOG:
+      Log{NOTICE, this} << "Reopening log files: worker process (thread "
+                        << this << ")";
 
-    (void)reopen_log_files(config->logging);
-
-    break;
-  case WorkerEventType::GRACEFUL_SHUTDOWN:
-    Log{NOTICE, this} << "Graceful shutdown commencing";
-
-    graceful_shutdown_ = true;
-
-    drain_and_delete_listener();
-
-    if (worker_stat_.num_connections == 0 &&
-        worker_stat_.num_close_waits == 0) {
-      ev_break(loop_);
-
-      return;
-    }
-
-    break;
-  case WorkerEventType::REPLACE_DOWNSTREAM:
-    Log{NOTICE, this} << "Replace downstream";
-
-    replace_downstream_config(wev.downstreamconf);
-
-    break;
-#ifdef ENABLE_HTTP3
-  case WorkerEventType::QUIC_PKT_FORWARD: {
-    const UpstreamAddr *faddr;
-
-    if (wev.quic_pkt->upstream_addr_index == static_cast<size_t>(-1)) {
-      auto maybe_faddr = find_quic_upstream_addr(wev.quic_pkt->local_addr);
-      if (!maybe_faddr) {
-        Log{ERROR} << "No suitable upstream address found";
-
-        break;
-      }
-
-      faddr = *maybe_faddr;
-    } else if (quic_upstream_addrs_.size() <=
-               wev.quic_pkt->upstream_addr_index) {
-      Log{ERROR} << "upstream_addr_index is too large";
+      (void)reopen_log_files(config->logging);
 
       break;
-    } else {
-      faddr = &quic_upstream_addrs_[wev.quic_pkt->upstream_addr_index];
+    case WorkerEventType::GRACEFUL_SHUTDOWN:
+      Log{NOTICE, this} << "Graceful shutdown commencing";
+
+      graceful_shutdown_ = true;
+
+      drain_and_delete_listener();
+
+      if (worker_stat_.num_connections == 0 &&
+          worker_stat_.num_close_waits == 0) {
+        ev_break(loop_);
+
+        return;
+      }
+
+      break;
+    case WorkerEventType::REPLACE_DOWNSTREAM:
+      Log{NOTICE, this} << "Replace downstream";
+
+      replace_downstream_config(wev.downstreamconf);
+
+      break;
+#ifdef ENABLE_HTTP3
+    case WorkerEventType::QUIC_PKT_FORWARD: {
+      const UpstreamAddr *faddr;
+
+      if (wev.quic_pkt->upstream_addr_index == static_cast<size_t>(-1)) {
+        auto maybe_faddr = find_quic_upstream_addr(wev.quic_pkt->local_addr);
+        if (!maybe_faddr) {
+          Log{ERROR} << "No suitable upstream address found";
+
+          break;
+        }
+
+        faddr = *maybe_faddr;
+      } else if (quic_upstream_addrs_.size() <=
+                 wev.quic_pkt->upstream_addr_index) {
+        Log{ERROR} << "upstream_addr_index is too large";
+
+        break;
+      } else {
+        faddr = &quic_upstream_addrs_[wev.quic_pkt->upstream_addr_index];
+      }
+
+      quic_conn_handler_.handle_packet(faddr, wev.quic_pkt->remote_addr,
+                                       wev.quic_pkt->local_addr,
+                                       wev.quic_pkt->pi, wev.quic_pkt->data);
+
+      break;
     }
-
-    quic_conn_handler_.handle_packet(faddr, wev.quic_pkt->remote_addr,
-                                     wev.quic_pkt->local_addr, wev.quic_pkt->pi,
-                                     wev.quic_pkt->data);
-
-    break;
-  }
 #endif // defined(ENABLE_HTTP3)
-  default:
-    if (log_enabled(INFO)) {
-      Log{INFO, this} << "unknown event type " << static_cast<int>(wev.type);
+    default:
+      if (log_enabled(INFO)) {
+        Log{INFO, this} << "unknown event type " << static_cast<int>(wev.type);
+      }
     }
   }
 }

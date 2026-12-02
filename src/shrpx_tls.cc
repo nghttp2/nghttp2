@@ -1077,6 +1077,7 @@ SSL_CTX *create_ssl_context(const char *private_key_file, const char *cert_file,
     BIO_free(bio);
   }
 
+  SSL_CTX_clear_mode(ssl_ctx, SSL_MODE_AUTO_RETRY);
   SSL_CTX_set_mode(ssl_ctx, SSL_MODE_RELEASE_BUFFERS);
 
   if (!tlsconf.private_key_passwd.empty()) {
@@ -1355,6 +1356,7 @@ SSL_CTX *create_quic_ssl_context(const char *private_key_file,
     BIO_free(bio);
   }
 
+  SSL_CTX_clear_mode(ssl_ctx, SSL_MODE_AUTO_RETRY);
   SSL_CTX_set_mode(ssl_ctx, SSL_MODE_RELEASE_BUFFERS);
 
   if (!tlsconf.private_key_passwd.empty()) {
@@ -1558,6 +1560,7 @@ SSL_CTX *create_ssl_client_context(
        // defined(NGHTTP2_OPENSSL_IS_LIBRESSL) ||
        // defined(NGHTTP2_OPENSSL_IS_WOLFSSL)
 
+  SSL_CTX_clear_mode(ssl_ctx, SSL_MODE_AUTO_RETRY);
   SSL_CTX_set_mode(ssl_ctx, SSL_MODE_RELEASE_BUFFERS);
 
   if (SSL_CTX_set_default_verify_paths(ssl_ctx) != 1) {

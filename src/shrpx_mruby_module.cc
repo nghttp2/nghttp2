@@ -62,7 +62,16 @@ mrb_value create_env(mrb_state *mrb) {
 
 void delete_downstream_from_module(mrb_state *mrb, mrb_value env,
                                    Downstream *downstream) {
-  mrb_iv_remove(mrb, env, intern_ptr(mrb, downstream));
+  auto ctxs = mrb_iv_get(mrb, env, mrb_intern_lit(mrb, "ctxs"));
+  if (mrb_nil_p(ctxs)) {
+    return;
+  }
+
+  auto ai = mrb_gc_arena_save(mrb);
+
+  mrb_hash_delete_key(mrb, ctxs, create_ptr_key(mrb, downstream));
+
+  mrb_gc_arena_restore(mrb, ai);
 }
 
 mrb_value init_module(mrb_state *mrb) {
