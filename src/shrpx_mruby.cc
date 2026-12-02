@@ -237,10 +237,8 @@ create_mruby_context(std::string_view filename) {
   return std::make_unique<MRubyContext>(mrb, std::move(app), std::move(env));
 }
 
-mrb_sym intern_ptr(mrb_state *mrb, void *ptr) {
-  auto p = reinterpret_cast<uintptr_t>(ptr);
-
-  return mrb_intern(mrb, reinterpret_cast<const char *>(&p), sizeof(p));
+mrb_value create_ptr_key(mrb_state *mrb, void *ptr) {
+  return mrb_str_new(mrb, reinterpret_cast<const char *>(&ptr), sizeof(ptr));
 }
 
 void check_phase(mrb_state *mrb, int phase, int phase_mask) {

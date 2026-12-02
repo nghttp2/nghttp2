@@ -61,12 +61,20 @@ mrb_value env_get_ctx(mrb_state *mrb, mrb_value self) {
   auto data = reinterpret_cast<MRubyAssocData *>(mrb->ud);
   auto downstream = data->downstream;
 
-  auto dsym = intern_ptr(mrb, downstream);
+  auto ctxs_sym = mrb_intern_lit(mrb, "ctxs");
 
-  auto ctx = mrb_iv_get(mrb, self, dsym);
+  auto ctxs = mrb_iv_get(mrb, self, ctxs_sym);
+  if (mrb_nil_p(ctxs)) {
+    ctxs = mrb_hash_new(mrb);
+    mrb_iv_set(mrb, self, ctxs_sym, ctxs);
+  }
+
+  auto key = create_ptr_key(mrb, downstream);
+
+  auto ctx = mrb_hash_get(mrb, ctxs, key);
   if (mrb_nil_p(ctx)) {
     ctx = mrb_hash_new(mrb);
-    mrb_iv_set(mrb, self, dsym, ctx);
+    mrb_hash_set(mrb, ctxs, key, ctx);
   }
 
   return ctx;

@@ -79,8 +79,8 @@ std::expected<RProc *, Error> compile(mrb_state *mrb,
 std::expected<std::unique_ptr<MRubyContext>, Error>
 create_mruby_context(std::string_view filename);
 
-// Return interned |ptr|.
-mrb_sym intern_ptr(mrb_state *mrb, void *ptr);
+// Return the string for |ptr|.
+mrb_value create_ptr_key(mrb_state *mrb, void *ptr);
 
 // Checks that |phase| is set in |phase_mask|.  If not set, raise
 // exception.
