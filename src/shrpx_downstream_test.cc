@@ -124,18 +124,19 @@ void test_downstream_crumble_request_cookie(void) {
   auto &req = d.request();
   req.fs.add_header_token(":method"sv, "get"sv, false, -1);
   req.fs.add_header_token(":path"sv, "/"sv, false, -1);
-  req.fs.add_header_token("cookie"sv, "alpha; bravo; ; ;; charlie;;"sv, true,
+  req.fs.add_header_token("cookie"sv,
+                          "alpha; bravo; ; ;; charlie\t ;;delta    "sv, true,
                           http2::HD_COOKIE);
-  req.fs.add_header_token("cookie"sv, ";delta"sv, false, http2::HD_COOKIE);
-  req.fs.add_header_token("cookie"sv, "echo"sv, false, http2::HD_COOKIE);
+  req.fs.add_header_token("cookie"sv, ";echo"sv, false, http2::HD_COOKIE);
+  req.fs.add_header_token("cookie"sv, "foxtrot"sv, false, http2::HD_COOKIE);
 
   std::vector<nghttp2_nv> nva;
   d.crumble_request_cookie(nva);
 
   auto num_cookies = d.count_crumble_request_cookie();
 
-  assert_eq(5, nva.size());
-  assert_eq(5, num_cookies);
+  assert_eq(6, nva.size());
+  assert_eq(6, num_cookies);
 
   auto cookies = nva | std::ranges::views::transform([](auto &&nv) {
                    return HeaderRef(as_string_view(nv.name, nv.namelen),
@@ -144,16 +145,17 @@ void test_downstream_crumble_request_cookie(void) {
                  }) |
                  std::ranges::to<std::vector>();
 
-  HeaderRefs ans = {{"cookie"sv, "alpha"sv},
-                    {"cookie"sv, "bravo"sv},
-                    {"cookie"sv, "charlie"sv},
-                    {"cookie"sv, "delta"sv},
-                    {"cookie"sv, "echo"sv}};
+  HeaderRefs ans = {{"cookie"sv, "alpha"sv},   {"cookie"sv, "bravo"sv},
+                    {"cookie"sv, "charlie"sv}, {"cookie"sv, "delta"sv},
+                    {"cookie"sv, "echo"sv},    {"cookie"sv, "foxtrot"sv}};
 
   assert_eq(ans, cookies);
   assert_true(cookies[0].no_index);
   assert_true(cookies[1].no_index);
   assert_true(cookies[2].no_index);
+  assert_true(cookies[3].no_index);
+  assert_false(cookies[4].no_index);
+  assert_false(cookies[5].no_index);
 }
 
 void test_downstream_assemble_request_cookie(void) {
