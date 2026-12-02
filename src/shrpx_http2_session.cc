@@ -1586,6 +1586,7 @@ std::expected<void, Error> Http2Session::connection_made() {
   }
 
   auto config = get_config();
+  auto &httpconf = config->http;
   auto &http2conf = config->http2;
 
   rv = nghttp2_session_client_new2(&session_, http2conf.downstream.callbacks,
@@ -1595,8 +1596,8 @@ std::expected<void, Error> Http2Session::connection_made() {
     return std::unexpected{Error::HTTP2};
   }
 
-  std::array<nghttp2_settings_entry, 5> entry;
-  size_t nentry = 4;
+  std::array<nghttp2_settings_entry, 6> entry;
+  size_t nentry = 5;
   entry[0].settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS;
   entry[0].value =
     static_cast<uint32_t>(http2conf.downstream.max_concurrent_streams);
@@ -1609,6 +1610,11 @@ std::expected<void, Error> Http2Session::connection_made() {
 
   entry[3].settings_id = NGHTTP2_SETTINGS_ENABLE_PUSH;
   entry[3].value = 0;
+
+  entry[4].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
+  entry[4].value = static_cast<uint32_t>(
+    http::compute_max_header_list_size(httpconf.response_header_field_buffer,
+                                       httpconf.max_response_header_fields));
 
   if (http2conf.downstream.decoder_dynamic_table_size !=
       NGHTTP2_DEFAULT_HEADER_TABLE_SIZE) {

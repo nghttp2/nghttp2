@@ -944,6 +944,7 @@ Http2Upstream::Http2Upstream(ClientHandler *handler)
   int rv;
 
   auto config = get_config();
+  auto &httpconf = config->http;
   auto &http2conf = config->http2;
 
   auto faddr = handler_->get_upstream_addr();
@@ -957,8 +958,8 @@ Http2Upstream::Http2Upstream(ClientHandler *handler)
   assert(rv == 0);
 
   // TODO Maybe call from outside?
-  std::array<nghttp2_settings_entry, 5> entry;
-  size_t nentry = 3;
+  std::array<nghttp2_settings_entry, 6> entry;
+  size_t nentry = 4;
 
   entry[0].settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS;
   entry[0].value =
@@ -973,6 +974,10 @@ Http2Upstream::Http2Upstream(ClientHandler *handler)
 
   entry[2].settings_id = NGHTTP2_SETTINGS_NO_RFC7540_PRIORITIES;
   entry[2].value = 1;
+
+  entry[3].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
+  entry[3].value = static_cast<uint32_t>(http::compute_max_header_list_size(
+    httpconf.request_header_field_buffer, httpconf.max_request_header_fields));
 
   if (!config->http2_proxy) {
     entry[nentry].settings_id = NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL;
