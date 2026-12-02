@@ -744,7 +744,10 @@ Downstream::push_upload_data_chunk(std::span<const uint8_t> data) {
       return {};
     }
 
-    blocked_request_buf_.append(data);
+    if (response_state_ != DownstreamState::MSG_COMPLETE) {
+      blocked_request_buf_.append(data);
+    }
+
     req_.unconsumed_body_length += data.size();
     return {};
   }
