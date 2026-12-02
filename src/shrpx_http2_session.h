@@ -247,7 +247,7 @@ public:
 
   // This is called when SETTINGS frame without ACK flag set is
   // received.
-  std::expected<void, Error> on_settings_received(const nghttp2_frame *frame);
+  std::expected<void, Error> on_settings_received();
 
   bool get_allow_connect_proto() const;
 

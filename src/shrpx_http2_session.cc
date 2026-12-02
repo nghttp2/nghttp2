@@ -1234,7 +1234,7 @@ int on_frame_recv_callback(nghttp2_session *session, const nghttp2_frame *frame,
   }
   case NGHTTP2_SETTINGS: {
     if ((frame->hd.flags & NGHTTP2_FLAG_ACK) == 0) {
-      if (!http2session->on_settings_received(frame)) {
+      if (!http2session->on_settings_received()) {
         return NGHTTP2_ERR_CALLBACK_FAILURE;
       }
 
@@ -2212,8 +2212,7 @@ void Http2Session::check_retire() {
 
 const Address *Http2Session::get_raddr() const { return raddr_; }
 
-std::expected<void, Error>
-Http2Session::on_settings_received(const nghttp2_frame *frame) {
+std::expected<void, Error> Http2Session::on_settings_received() {
   // TODO This effectively disallows nghttpx to change its behaviour
   // based on the 2nd SETTINGS.
   if (settings_recved_) {
@@ -2222,13 +2221,9 @@ Http2Session::on_settings_received(const nghttp2_frame *frame) {
 
   settings_recved_ = true;
 
-  for (size_t i = 0; i < frame->settings.niv; ++i) {
-    auto &ent = frame->settings.iv[i];
-    if (ent.settings_id == NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL) {
-      allow_connect_proto_ = true;
-      break;
-    }
-  }
+  allow_connect_proto_ =
+    nghttp2_session_get_remote_settings(
+      session_, NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL) == 1;
 
   return submit_pending_requests();
 }
