@@ -223,6 +223,9 @@ enum HeaderBuildOp {
   // Transfer-Encoding header field must be stripped.  If this flag is
   // not set, all Transfer-Encoding header fields are added.
   HDOP_STRIP_TRANSFER_ENCODING = 1 << 7,
+  // Cookie header field should be added as is.  Only works with
+  // copy_headers_to_nva family functions.
+  HDOP_ADD_COOKIE = 1 << 8,
 };
 
 // Appends headers in |headers| to |nv|.  |headers| must be indexed

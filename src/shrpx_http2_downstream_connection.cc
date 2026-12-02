@@ -288,6 +288,11 @@ std::expected<void, Error> Http2DownstreamConnection::push_request_headers() {
   size_t num_cookies = 0;
   if (!http2conf.no_cookie_crumbling) {
     num_cookies = downstream_->count_crumble_request_cookie();
+
+    if (req.fs.num_fields() + num_cookies >
+        httpconf.max_request_header_fields) {
+      num_cookies = 0;
+    }
   }
 
   // 11 means:
@@ -345,17 +350,19 @@ std::expected<void, Error> Http2DownstreamConnection::push_request_headers() {
   auto &xffconf = httpconf.xff;
   auto &xfpconf = httpconf.xfp;
   auto &earlydataconf = httpconf.early_data;
+  auto crumble_cookie = !http2conf.no_cookie_crumbling && num_cookies;
 
   uint32_t build_flags =
     (fwdconf.strip_incoming ? http2::HDOP_STRIP_FORWARDED : 0) |
     (xffconf.strip_incoming ? http2::HDOP_STRIP_X_FORWARDED_FOR : 0) |
     (xfpconf.strip_incoming ? http2::HDOP_STRIP_X_FORWARDED_PROTO : 0) |
     (earlydataconf.strip_incoming ? http2::HDOP_STRIP_EARLY_DATA : 0) |
+    (crumble_cookie ? 0 : http2::HDOP_ADD_COOKIE) |
     http2::HDOP_STRIP_SEC_WEBSOCKET_KEY;
 
   http2::copy_headers_to_nva_nocopy(nva, req.fs.headers(), build_flags);
 
-  if (!http2conf.no_cookie_crumbling) {
+  if (crumble_cookie) {
     downstream_->crumble_request_cookie(nva);
   }
 
