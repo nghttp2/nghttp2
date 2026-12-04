@@ -1041,6 +1041,11 @@ ClientHandler::get_downstream_connection(Downstream *downstream) {
       path = req.path;
     }
 
+    // In proxy mode, we have not normalized the path yet.
+    if (get_config()->http2_proxy) {
+      path = http2::rewrite_clean_path(balloc, path);
+    }
+
     // Cache the authority and path used for the first-time backend
     // selection because per-pattern mruby script can change them.
     req.orig_authority = authority;
