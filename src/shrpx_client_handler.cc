@@ -225,8 +225,6 @@ std::expected<void, Error> ClientHandler::proxy_protocol_peek_clear() {
 }
 
 std::expected<void, Error> ClientHandler::tls_handshake() {
-  ev_timer_again(conn_.loop, &conn_.rt);
-
   ERR_clear_error();
 
   auto rv = conn_.tls_handshake();
@@ -245,6 +243,8 @@ std::expected<void, Error> ClientHandler::tls_handshake() {
   if (auto rv = tls::verify_resumed_client_cert(conn_.tls.ssl); !rv) {
     return rv;
   }
+
+  repeat_read_timer();
 
   if (auto rv = validate_next_proto(); !rv) {
     return rv;
