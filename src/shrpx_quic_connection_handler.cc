@@ -169,17 +169,6 @@ void QUICConnectionHandler::handle_packet(const UpstreamAddr *faddr,
 
     // new connection
 
-    auto &upstreamconf = config->conn.upstream;
-    if (worker_->get_worker_stat()->num_connections >=
-        upstreamconf.worker_connections) {
-      if (log_enabled(INFO)) {
-        Log{INFO} << "Too many connections >="
-                  << upstreamconf.worker_connections;
-      }
-
-      return;
-    }
-
     ngtcp2_pkt_hd hd;
     ngtcp2_cid odcid, *podcid = nullptr;
     std::span<const uint8_t> token;
@@ -187,6 +176,17 @@ void QUICConnectionHandler::handle_packet(const UpstreamAddr *faddr,
 
     switch (ngtcp2_accept(&hd, data.data(), data.size())) {
     case 0: {
+      auto &upstreamconf = config->conn.upstream;
+      if (worker_->get_worker_stat()->num_connections >=
+          upstreamconf.worker_connections) {
+        if (log_enabled(INFO)) {
+          Log{INFO} << "Too many connections >="
+                    << upstreamconf.worker_connections;
+        }
+
+        return;
+      }
+
       // If we get Initial and it has the Worker ID of this worker, it
       // is likely that client is intentionally use the prefix.  Just
       // drop it.
