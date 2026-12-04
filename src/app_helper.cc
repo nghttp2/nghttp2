@@ -352,9 +352,10 @@ void print_frame(print_type ptype, const nghttp2_frame *frame) {
   case NGHTTP2_ALTSVC: {
     auto altsvc = static_cast<nghttp2_ext_altsvc *>(frame->ext.payload);
     print_frame_attr_indent();
-    std::println(outfile, "(origin=[{}], altsvc_field_value=[{}])",
-                 as_string_view(altsvc->origin, altsvc->origin_len),
-                 as_string_view(altsvc->field_value, altsvc->field_value_len));
+    std::println(
+      outfile, "(origin=[{}], altsvc_field_value=[{}])",
+      util::ascii_dump(altsvc->origin, altsvc->origin_len),
+      util::ascii_dump(altsvc->field_value, altsvc->field_value_len));
     break;
   }
   case NGHTTP2_ORIGIN: {
@@ -363,7 +364,7 @@ void print_frame(print_type ptype, const nghttp2_frame *frame) {
       auto ent = &origin->ov[i];
       print_frame_attr_indent();
       std::println(outfile, "[{}]",
-                   as_string_view(ent->origin, ent->origin_len));
+                   util::ascii_dump(ent->origin, ent->origin_len));
     }
     break;
   }
@@ -374,8 +375,8 @@ void print_frame(print_type ptype, const nghttp2_frame *frame) {
     std::println(outfile,
                  "(prioritized_stream_id={}, priority_field_value=[{}])",
                  priority_update->stream_id,
-                 as_string_view(priority_update->field_value,
-                                priority_update->field_value_len));
+                 util::ascii_dump(priority_update->field_value,
+                                  priority_update->field_value_len));
     break;
   }
   default:
@@ -456,7 +457,8 @@ int verbose_on_data_chunk_recv_callback(nghttp2_session *session, uint8_t flags,
 int verbose_error_callback(nghttp2_session *session, int lib_error_code,
                            const char *msg, size_t len, void *user_data) {
   print_timer();
-  std::println(outfile, " [ERROR] {}", as_string_view(msg, len));
+  std::println(outfile, " [ERROR] {}",
+               util::ascii_dump(reinterpret_cast<const uint8_t *>(msg), len));
   fflush(outfile);
 
   return 0;
