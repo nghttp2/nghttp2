@@ -1733,10 +1733,6 @@ SSL_CTX *create_ssl_client_context(
 #endif // defined(HAVE_NEVERBLEED)
   }
 
-#ifndef OPENSSL_NO_PSK
-  SSL_CTX_set_psk_client_callback(ssl_ctx, psk_client_cb);
-#endif // !defined(OPENSSL_NO_PSK)
-
 #if defined(NGHTTP2_OPENSSL_IS_BORINGSSL) && defined(HAVE_LIBBROTLI)
   if (!SSL_CTX_add_cert_compression_alg(
         ssl_ctx, nghttp2::tls::CERTIFICATE_COMPRESSION_ALGO_BROTLI,
@@ -2348,11 +2344,17 @@ SSL_CTX *setup_downstream_client_ssl_context(
 ) {
   auto &tlsconf = get_config()->tls;
 
-  return create_ssl_client_context(
+  auto ssl_ctx = create_ssl_client_context(
 #ifdef HAVE_NEVERBLEED
     nb,
 #endif // defined(HAVE_NEVERBLEED)
     tlsconf.cacert, tlsconf.client.cert_file, tlsconf.client.private_key_file);
+
+#ifndef OPENSSL_NO_PSK
+  SSL_CTX_set_psk_client_callback(ssl_ctx, psk_client_cb);
+#endif // !defined(OPENSSL_NO_PSK)
+
+  return ssl_ctx;
 }
 
 void setup_downstream_http2_alpn(SSL *ssl) {
