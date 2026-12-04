@@ -1372,43 +1372,64 @@ std::string_view normalize_path(BlockAllocator &balloc, std::string_view path,
   // First, decode %XX for unreserved characters, ':' and '@', then do
   // http2::path_join
 
-  // We won't find %XX if length is less than 3.
-  if (path.size() < 3 ||
-      std::ranges::find(path, '%') == std::ranges::end(path)) {
+  // Count the stray %
+  auto pc_found = false;
+  auto stray_pc = 0UZ;
+
+  for (auto it = std::ranges::begin(path); it != std::ranges::end(path);) {
+    if (*it == '%') {
+      pc_found = true;
+
+      if (std::ranges::distance(it, std::ranges::end(path)) >= 3 &&
+          util::is_hex_digit(*(it + 1)) && util::is_hex_digit(*(it + 2))) {
+        it += 3;
+        continue;
+      }
+
+      ++stray_pc;
+    }
+
+    ++it;
+  }
+
+  if (!pc_found) {
     return path_join(balloc, ""sv, ""sv, path, query);
   }
 
   // includes last terminal NULL.
-  auto result = make_byte_ref(balloc, path.size() + 1);
+  auto result = make_byte_ref(balloc, path.size() + stray_pc * 2 + 1);
   auto p = std::ranges::begin(result);
 
   auto it = std::ranges::begin(path);
-  for (; it + 2 < std::ranges::end(path);) {
+  for (; it != std::ranges::end(path);) {
     if (*it == '%') {
-      if (util::is_hex_digit(*(it + 1)) && util::is_hex_digit(*(it + 2))) {
+      if (std::ranges::distance(it, std::ranges::end(path)) >= 3 &&
+          util::is_hex_digit(*(it + 1)) && util::is_hex_digit(*(it + 2))) {
         auto c = static_cast<char>((util::hex_to_uint(*(it + 1)) << 4) +
                                    util::hex_to_uint(*(it + 2)));
         if (util::in_rfc3986_unreserved_chars(c) || c == ':' || c == '@') {
           *p++ = as_unsigned(c);
-
-          it += 3;
-
-          continue;
+        } else {
+          *p++ = '%';
+          *p++ = as_unsigned(util::upcase(*(it + 1)));
+          *p++ = as_unsigned(util::upcase(*(it + 2)));
         }
+
+        it += 3;
+      } else {
+        *p++ = '%';
+        *p++ = '2';
+        *p++ = '5';
+
+        ++it;
       }
-
-      *p++ = '%';
-      *p++ = as_unsigned(util::upcase(*(it + 1)));
-      *p++ = as_unsigned(util::upcase(*(it + 2)));
-
-      it += 3;
 
       continue;
     }
+
     *p++ = as_unsigned(*it++);
   }
 
-  p = std::ranges::copy(it, std::ranges::end(path), p).out;
   *p = '\0';
 
   return path_join(balloc, ""sv, ""sv,

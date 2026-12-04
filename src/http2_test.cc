@@ -651,26 +651,29 @@ void test_http2_normalize_path(void) {
 
   assert_eq("/%2F", http2::normalize_path("%2f"sv, ""sv));
 
-  assert_eq("/%f", http2::normalize_path("%f"sv, ""sv));
+  assert_eq("/%25f", http2::normalize_path("%f"sv, ""sv));
 
-  assert_eq("/%", http2::normalize_path("%"sv, ""sv));
+  assert_eq("/%25", http2::normalize_path("%"sv, ""sv));
 
   assert_eq("/", http2::normalize_path(""sv, ""sv));
 
   assert_eq("/alpha?bravo", http2::normalize_path("/alpha"sv, "bravo"sv));
 
-  // '%' which is not followed by 2 hex digits must not be completed
-  // into %XX by the following percent-decoded characters.
-  assert_eq("/%%361dmin", http2::normalize_path("/%%361dmin"sv, ""sv));
-
-  assert_eq("/%6%31dmin", http2::normalize_path("/%6%31dmin"sv, ""sv));
-
-  assert_eq("/%%32E%%32E/alpha",
+  // '%' which is not followed by 2 hex digits must be percent-encoded
+  // as %25.
+  assert_eq("/%2561dmin", http2::normalize_path("/%%361dmin"sv, ""sv));
+  assert_eq("/%2561dmin", http2::normalize_path("/%6%31dmin"sv, ""sv));
+  assert_eq("/%252E%252E/alpha",
             http2::normalize_path("/%%32E%%32E/alpha"sv, ""sv));
+  assert_eq("/foo/bar", http2::normalize_path("/%/%2e%2e/foo/bar", ""sv));
+  assert_eq("/alpha"sv, http2::normalize_path("/%a/%2e%2e/alpha"sv, ""sv));
+  assert_eq("/%25/alpha"sv, http2::normalize_path("/%/alpha"sv, ""sv));
+  assert_eq("/%25zz"sv, http2::normalize_path("/%zz"sv, ""sv));
+  assert_eq("/%25%2536"sv, http2::normalize_path("/%%3%36"sv, ""sv));
 
   // %XX which is kept is written as a whole, so decoding can resume
   // after it.
-  assert_eq("/%%2fa"sv, http2::normalize_path("/%%2f%61"sv, ""sv));
+  assert_eq("/%25%2Fa"sv, http2::normalize_path("/%%2f%61"sv, ""sv));
 
   // %3A and %40 are decoded.
   assert_eq("/:@"sv, http2::normalize_path("/%3a%40"sv, ""sv));

@@ -872,23 +872,13 @@ int on_header_callback2(nghttp2_session *session, const nghttp2_frame *frame,
   auto valuebuf = nghttp2_rcbuf_get_buf(value);
 
   auto &resp = downstream->response();
-  auto &httpconf = get_config()->http;
 
   switch (frame->hd.type) {
   case NGHTTP2_HEADERS: {
     auto trailer = frame->headers.cat == NGHTTP2_HCAT_HEADERS &&
                    !downstream->get_expect_final_response();
 
-    if (resp.fs.buffer_size() + namebuf.len + valuebuf.len >
-          httpconf.response_header_field_buffer ||
-        resp.fs.num_fields() >= httpconf.max_response_header_fields) {
-      if (log_enabled(INFO)) {
-        Log{INFO, downstream}
-          << "Too large or many header field size="
-          << resp.fs.buffer_size() + namebuf.len + valuebuf.len
-          << ", num=" << resp.fs.num_fields() + 1;
-      }
-
+    if (!resp.fs.verify_response_add_field_limit(namebuf.len + valuebuf.len)) {
       if (trailer) {
         // We don't care trailer part exceeds header size limit; just
         // discard it.
@@ -996,7 +986,6 @@ std::expected<void, Error> on_response_headers(Http2Session *http2session,
 
   auto config = get_config();
   auto &loggingconf = config->logging;
-  auto &httpconf = config->http;
 
   downstream->set_expect_final_response(false);
 
@@ -1035,12 +1024,8 @@ std::expected<void, Error> on_response_headers(Http2Session *http2session,
 
     // For non-final response, charge the overhead to the field buffer
     // because the :status header is very small.
-    if (resp.fs.buffer_size() + SHRPX_NON_FINAL_RESPONSE_OVERHEAD >
-        httpconf.response_header_field_buffer) {
-      Log{INFO, downstream}
-        << "Too large header field size="
-        << resp.fs.buffer_size() + SHRPX_NON_FINAL_RESPONSE_OVERHEAD;
-
+    if (!resp.fs.verify_response_append_field_limit(
+          SHRPX_BUFFERED_FIELD_OVERHEAD)) {
       if (auto rv = http2session->submit_rst_stream(frame->hd.stream_id,
                                                     NGHTTP2_PROTOCOL_ERROR);
           !rv) {
@@ -1052,7 +1037,7 @@ std::expected<void, Error> on_response_headers(Http2Session *http2session,
       return {};
     }
 
-    resp.fs.add_extra_buffer_size(SHRPX_NON_FINAL_RESPONSE_OVERHEAD);
+    resp.fs.add_extra_buffer_size(SHRPX_BUFFERED_FIELD_OVERHEAD);
 
     downstream->set_expect_final_response(true);
     // After Upstream::on_downstream_header_complete, Dowstream's
@@ -1612,9 +1597,7 @@ std::expected<void, Error> Http2Session::connection_made() {
   entry[3].value = 0;
 
   entry[4].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
-  entry[4].value = static_cast<uint32_t>(
-    http::compute_max_header_list_size(httpconf.response_header_field_buffer,
-                                       httpconf.max_response_header_fields));
+  entry[4].value = static_cast<uint32_t>(httpconf.response_header_field_buffer);
 
   if (http2conf.downstream.decoder_dynamic_table_size !=
       NGHTTP2_DEFAULT_HEADER_TABLE_SIZE) {

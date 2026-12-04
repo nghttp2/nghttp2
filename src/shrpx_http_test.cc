@@ -45,7 +45,6 @@ const MunitTest tests[]{
   munit_void_test(test_shrpx_http_create_affinity_cookie),
   munit_void_test(test_shrpx_http_create_altsvc_header_value),
   munit_void_test(test_shrpx_http_check_http_scheme),
-  munit_void_test(test_shrpx_http_compute_max_header_list_size),
   munit_test_end(),
 };
 } // namespace
@@ -166,17 +165,6 @@ void test_shrpx_http_check_http_scheme(void) {
   assert_false(http::check_http_scheme("foo"sv, false));
   assert_false(http::check_http_scheme(""sv, true));
   assert_false(http::check_http_scheme(""sv, false));
-}
-
-void test_shrpx_http_compute_max_header_list_size(void) {
-  constexpr auto limit = std::numeric_limits<uint32_t>::max();
-
-  assert_eq(68736, http::compute_max_header_list_size(65536, 100));
-  assert_eq(4294967264, http::compute_max_header_list_size(0, limit / 32));
-  assert_eq(4294967265, http::compute_max_header_list_size(1, limit / 32));
-  assert_eq(limit, http::compute_max_header_list_size(0, limit / 32 + 1));
-  assert_eq(limit - 1, http::compute_max_header_list_size(limit - 33, 1));
-  assert_eq(limit, http::compute_max_header_list_size(limit, 1));
 }
 
 } // namespace shrpx

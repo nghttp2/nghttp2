@@ -104,6 +104,10 @@ mrb_value request_set_method(mrb_state *mrb, mrb_value self) {
               "method cannot be changed from or to CONNECT");
   }
 
+  if ((req.method == HTTP_HEAD) != (token == HTTP_HEAD)) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "method cannot be changed from or to HEAD");
+  }
+
   req.method = token;
 
   return self;

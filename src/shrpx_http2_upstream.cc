@@ -185,19 +185,9 @@ int on_header_callback2(nghttp2_session *session, const nghttp2_frame *frame,
 
   auto &req = downstream->request();
 
-  auto &httpconf = config->http;
-
-  if (req.fs.buffer_size() + namebuf.len + valuebuf.len >
-        httpconf.request_header_field_buffer ||
-      req.fs.num_fields() >= httpconf.max_request_header_fields) {
+  if (!req.fs.verify_request_add_field_limit(namebuf.len + valuebuf.len)) {
     if (downstream->get_response_state() == DownstreamState::MSG_COMPLETE) {
       return 0;
-    }
-
-    if (log_enabled(INFO)) {
-      Log{INFO, upstream} << "Too large or many header field size="
-                          << req.fs.buffer_size() + namebuf.len + valuebuf.len
-                          << ", num=" << req.fs.num_fields() + 1;
     }
 
     // just ignore header fields if this is trailer part.
@@ -976,8 +966,7 @@ Http2Upstream::Http2Upstream(ClientHandler *handler)
   entry[2].value = 1;
 
   entry[3].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
-  entry[3].value = static_cast<uint32_t>(http::compute_max_header_list_size(
-    httpconf.request_header_field_buffer, httpconf.max_request_header_fields));
+  entry[3].value = static_cast<uint32_t>(httpconf.request_header_field_buffer);
 
   if (!config->http2_proxy) {
     entry[nentry].settings_id = NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL;

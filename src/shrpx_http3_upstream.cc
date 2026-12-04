@@ -552,6 +552,12 @@ int recv_tx_key(ngtcp2_conn *conn, ngtcp2_encryption_level level,
   }
 
   auto upstream = static_cast<Http3Upstream *>(user_data);
+
+  if (!tls::verify_resumed_client_cert(
+        upstream->get_client_handler()->get_ssl())) {
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  }
+
   if (!upstream->setup_httpconn()) {
     return NGTCP2_ERR_CALLBACK_FAILURE;
   }
@@ -2145,22 +2151,12 @@ std::expected<void, Error> Http3Upstream::http_recv_request_header(
   auto namebuf = nghttp3_rcbuf_get_buf(name);
   auto valuebuf = nghttp3_rcbuf_get_buf(value);
   auto &req = downstream->request();
-  auto config = get_config();
-  auto &httpconf = config->http;
 
-  if (req.fs.buffer_size() + namebuf.len + valuebuf.len >
-        httpconf.request_header_field_buffer ||
-      req.fs.num_fields() >= httpconf.max_request_header_fields) {
+  if (!req.fs.verify_request_add_field_limit(namebuf.len + valuebuf.len)) {
     downstream->set_stop_reading(true);
 
     if (downstream->get_response_state() == DownstreamState::MSG_COMPLETE) {
       return {};
-    }
-
-    if (log_enabled(INFO)) {
-      Log{INFO, this} << "Too large or many header field size="
-                      << req.fs.buffer_size() + namebuf.len + valuebuf.len
-                      << ", num=" << req.fs.num_fields() + 1;
     }
 
     // just ignore if this is a trailer part.
