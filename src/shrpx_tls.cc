@@ -33,6 +33,9 @@
 #include <netinet/tcp.h>
 #include <pthread.h>
 #include <sys/types.h>
+#ifdef HAVE_FCNTL_H
+#  include <fcntl.h>
+#endif // defined(HAVE_FCNTL_H)
 
 #include <vector>
 #include <string>
@@ -102,6 +105,7 @@
 #endif // defined(ENABLE_HTTP3)
 #include "util.h"
 #include "tls.h"
+#include "hash.h"
 #include "template.h"
 #include "timegm.h"
 
@@ -129,6 +133,42 @@ int verify_callback(int preverify_ok, X509_STORE_CTX *ctx) {
   return preverify_ok;
 }
 } // namespace
+
+std::expected<void, Error> verify_resumed_client_cert(SSL *ssl) {
+  auto config = get_config();
+  auto &tlsconf = config->tls;
+
+  if (!tlsconf.client_verify.enabled ||
+      tlsconf.client_verify.tolerate_expired || !SSL_session_reused(ssl)) {
+    return {};
+  }
+
+#if OPENSSL_3_0_0_API
+  auto cert = SSL_get0_peer_certificate(ssl);
+#else  // !OPENSSL_3_0_0_API
+  auto cert = SSL_get_peer_certificate(ssl);
+#endif // !OPENSSL_3_0_0_API
+  if (!cert) {
+    return {};
+  }
+#if !OPENSSL_3_0_0_API
+  auto cert_deleter = defer([cert] { X509_free(cert); });
+#endif // !OPENSSL_3_0_0_API
+
+  auto maybe_not_after = get_x509_not_after(cert);
+  if (!maybe_not_after) {
+    return std::unexpected{maybe_not_after.error()};
+  }
+
+  auto now =
+    std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+
+  if (*maybe_not_after <= now.time_since_epoch().count()) {
+    return std::unexpected{Error::TLS_VERIFY_PEER};
+  }
+
+  return {};
+}
 
 std::expected<void, Error>
 set_alpn_prefs(std::vector<unsigned char> &out,
@@ -963,6 +1003,86 @@ void setup_ech(SSL_CTX *ssl_ctx, const TLSConfig &tlsconf) {}
 } // namespace
 #endif // !defined(NGHTTP2_OPENSSL_IS_BORINGSSL) && !OPENSSL_4_0_0_API
 
+std::expected<void, Error> set_session_id_context(SSL_CTX *ssl_ctx,
+                                                  const TLSConfig &tlsconf) {
+  static constexpr auto sid_ctx_prefix = "shrpx"sv;
+
+  if (!tlsconf.client_verify.enabled) {
+    SSL_CTX_set_session_id_context(
+      ssl_ctx, reinterpret_cast<const unsigned char *>(sid_ctx_prefix.data()),
+      sid_ctx_prefix.size());
+
+    return {};
+  }
+
+  auto maybe_h = hash::sha256();
+  if (!maybe_h) {
+    Log{FATAL} << "Could not generate session ID context";
+    return std::unexpected{maybe_h.error()};
+  }
+
+  auto h = std::move(*maybe_h);
+
+  if (auto rv = h.update(sid_ctx_prefix); !rv) {
+    return std::unexpected{rv.error()};
+  }
+
+  if (auto rv =
+        h.update(tlsconf.client_verify.tolerate_expired ? "\x1"sv : "\x2"sv);
+      !rv) {
+    return std::unexpected{rv.error()};
+  }
+
+  if (!tlsconf.client_verify.cacert.empty()) {
+    auto fd = open(tlsconf.client_verify.cacert.data(), O_RDONLY);
+    if (fd == -1) {
+      Log{FATAL}
+        << "Could not load CA certificates to verify client certificate from "
+        << tlsconf.client_verify.cacert;
+
+      return std::unexpected{Error::IO};
+    }
+
+    auto fd_d = defer([fd] { close(fd); });
+
+    std::array<uint8_t, 4_k> buf;
+    ssize_t nread;
+
+    for (;;) {
+      while ((nread = read(fd, buf.data(), buf.size())) == -1 && errno == EINTR)
+        ;
+      if (nread == -1) {
+        Log{FATAL}
+          << "Could not load CA certificates to verify client certificate from "
+          << tlsconf.client_verify.cacert;
+
+        return std::unexpected{Error::IO};
+      }
+
+      if (nread == 0) {
+        break;
+      }
+
+      if (auto rv = h.update(std::span{buf}.first(static_cast<size_t>(nread)));
+          !rv) {
+        Log{FATAL} << "Could not generate session ID context";
+        return std::unexpected{rv.error()};
+      }
+    }
+  }
+
+  std::array<uint8_t, 32> sid_ctx;
+
+  if (auto rv = h.digest(sid_ctx); !rv) {
+    Log{FATAL} << "Could not generate session ID context";
+    return std::unexpected{Error::CRYPTO};
+  }
+
+  SSL_CTX_set_session_id_context(ssl_ctx, sid_ctx.data(), sid_ctx.size());
+
+  return {};
+}
+
 SSL_CTX *create_ssl_context(const char *private_key_file, const char *cert_file,
                             const std::vector<uint8_t> &sct_data
 #ifdef HAVE_NEVERBLEED
@@ -1010,8 +1130,10 @@ SSL_CTX *create_ssl_context(const char *private_key_file, const char *cert_file,
     DIE();
   }
 
-  const unsigned char sid_ctx[] = "shrpx";
-  SSL_CTX_set_session_id_context(ssl_ctx, sid_ctx, sizeof(sid_ctx) - 1);
+  if (!set_session_id_context(ssl_ctx, tlsconf)) {
+    DIE();
+  }
+
   SSL_CTX_set_session_cache_mode(ssl_ctx, SSL_SESS_CACHE_SERVER);
 
   SSL_CTX_set_timeout(ssl_ctx, static_cast<nghttp2_ssl_timeout_type>(
@@ -1288,8 +1410,10 @@ SSL_CTX *create_quic_ssl_context(const char *private_key_file,
   }
 #  endif // defined(HAVE_LIBNGTCP2_CRYPTO_WOLFSSL)
 
-  const unsigned char sid_ctx[] = "shrpx";
-  SSL_CTX_set_session_id_context(ssl_ctx, sid_ctx, sizeof(sid_ctx) - 1);
+  if (!set_session_id_context(ssl_ctx, tlsconf)) {
+    DIE();
+  }
+
   SSL_CTX_set_session_cache_mode(ssl_ctx, SSL_SESS_CACHE_OFF);
 
   SSL_CTX_set_timeout(ssl_ctx, static_cast<nghttp2_ssl_timeout_type>(

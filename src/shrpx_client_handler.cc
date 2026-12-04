@@ -242,6 +242,10 @@ std::expected<void, Error> ClientHandler::tls_handshake() {
     Log{INFO, this} << "SSL/TLS handshake completed";
   }
 
+  if (auto rv = tls::verify_resumed_client_cert(conn_.tls.ssl); !rv) {
+    return rv;
+  }
+
   if (auto rv = validate_next_proto(); !rv) {
     return rv;
   }

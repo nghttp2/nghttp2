@@ -552,6 +552,12 @@ int recv_tx_key(ngtcp2_conn *conn, ngtcp2_encryption_level level,
   }
 
   auto upstream = static_cast<Http3Upstream *>(user_data);
+
+  if (!tls::verify_resumed_client_cert(
+        upstream->get_client_handler()->get_ssl())) {
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  }
+
   if (!upstream->setup_httpconn()) {
     return NGTCP2_ERR_CALLBACK_FAILURE;
   }

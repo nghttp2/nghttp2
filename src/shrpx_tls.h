@@ -329,6 +329,9 @@ read_pem(BlockAllocator &balloc, std::string_view path, std::string_view type);
 // Return true if ECH was accepted in |ssl|.
 bool is_ech_accepted(SSL *ssl);
 
+// Verify the resumed client certificate.
+std::expected<void, Error> verify_resumed_client_cert(SSL *ssl);
+
 } // namespace tls
 
 } // namespace shrpx
