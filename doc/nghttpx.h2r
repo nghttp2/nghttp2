@@ -392,11 +392,11 @@ respectively.
 
     .. rb:attr_accessor:: method
 
-        HTTP method.  On assignment, copy of given value is assigned.
-        We don't accept arbitrary method name.  We will document them
+        HTTP method.  On assignment, copy  of given value is assigned.
+        We don't accept arbitrary method  name.  We will document them
         later, but well known methods, like GET, PUT and POST, are all
-        supported.  Changing method from or to CONNECT is not allowed,
-        and raises an error.
+        supported.  Changing method from or  to CONNECT or HEAD is not
+        allowed, and raises an error.
 
     .. rb:attr_accessor:: authority
 
