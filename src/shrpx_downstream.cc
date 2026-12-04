@@ -123,8 +123,13 @@ void downstream_timeoutcb(struct ev_loop *loop, ev_timer *w, int revents) {
     return;
   }
 
-  if (!dconn->on_timeout()) {
-    auto upstream = downstream->get_upstream();
+  if (dconn->on_timeout()) {
+    return;
+  }
+
+  auto upstream = downstream->get_upstream();
+
+  if (!upstream->on_timeout(downstream)) {
     auto handler = upstream->get_client_handler();
 
     delete handler;
