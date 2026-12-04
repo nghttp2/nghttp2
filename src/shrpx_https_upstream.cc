@@ -151,52 +151,41 @@ int htp_hdr_keycb(llhttp_t *htp, const char *data, size_t len) {
   auto upstream = static_cast<HttpsUpstream *>(htp->data);
   auto downstream = upstream->get_downstream();
   auto &req = downstream->request();
-  auto &httpconf = get_config()->http;
-
-  if (req.fs.buffer_size() + len > httpconf.request_header_field_buffer) {
-    if (log_enabled(INFO)) {
-      Log{INFO, upstream} << "Too large header block size="
-                          << req.fs.buffer_size() + len;
-    }
-    if (downstream->get_request_state() == DownstreamState::INITIAL) {
-      downstream->set_request_state(
-        DownstreamState::HTTP1_REQUEST_HEADER_TOO_LARGE);
-    }
-    llhttp_set_error_reason(htp, "too large header");
-    return HPE_USER;
-  }
 
   auto name = std::string_view{data, len};
 
   if (downstream->get_request_state() == DownstreamState::INITIAL) {
+    auto rv = req.fs.header_key_prev()
+                ? req.fs.verify_request_append_field_limit(name.size())
+                : req.fs.verify_request_add_field_limit(name.size());
+    if (!rv) {
+      downstream->set_request_state(
+        DownstreamState::HTTP1_REQUEST_HEADER_TOO_LARGE);
+
+      llhttp_set_error_reason(htp, "too many headers");
+
+      return HPE_USER;
+    }
+
     if (req.fs.header_key_prev()) {
       req.fs.append_last_header_key(name);
     } else {
-      if (req.fs.num_fields() >= httpconf.max_request_header_fields) {
-        if (log_enabled(INFO)) {
-          Log{INFO, upstream} << "Too many header field num="
-                              << req.fs.num_fields() + 1;
-        }
-        downstream->set_request_state(
-          DownstreamState::HTTP1_REQUEST_HEADER_TOO_LARGE);
-        llhttp_set_error_reason(htp, "too many headers");
-        return HPE_USER;
-      }
       req.fs.alloc_add_header_name(name);
     }
   } else {
     // trailer part
+    auto rv = req.fs.trailer_key_prev()
+                ? req.fs.verify_request_append_field_limit(name.size())
+                : req.fs.verify_request_add_field_limit(name.size());
+    if (!rv) {
+      llhttp_set_error_reason(htp, "too many headers");
+
+      return HPE_USER;
+    }
+
     if (req.fs.trailer_key_prev()) {
       req.fs.append_last_trailer_key(name);
     } else {
-      if (req.fs.num_fields() >= httpconf.max_request_header_fields) {
-        if (log_enabled(INFO)) {
-          Log{INFO, upstream} << "Too many header field num="
-                              << req.fs.num_fields() + 1;
-        }
-        llhttp_set_error_reason(htp, "too many headers");
-        return HPE_USER;
-      }
       req.fs.alloc_add_trailer_name(name);
     }
   }
@@ -210,12 +199,9 @@ int htp_hdr_valcb(llhttp_t *htp, const char *data, size_t len) {
   auto downstream = upstream->get_downstream();
   auto &req = downstream->request();
 
-  if (req.fs.buffer_size() + len >
-      get_config()->http.request_header_field_buffer) {
-    if (log_enabled(INFO)) {
-      Log{INFO, upstream} << "Too large header block size="
-                          << req.fs.buffer_size() + len;
-    }
+  auto value = std::string_view{data, len};
+
+  if (!req.fs.verify_request_append_field_limit(value.size())) {
     if (downstream->get_request_state() == DownstreamState::INITIAL) {
       downstream->set_request_state(
         DownstreamState::HTTP1_REQUEST_HEADER_TOO_LARGE);
@@ -223,8 +209,6 @@ int htp_hdr_valcb(llhttp_t *htp, const char *data, size_t len) {
     llhttp_set_error_reason(htp, "too large header");
     return HPE_USER;
   }
-
-  auto value = std::string_view{data, len};
 
   if (downstream->get_request_state() == DownstreamState::INITIAL) {
     req.fs.append_last_header_value(value);

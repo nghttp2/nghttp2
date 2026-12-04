@@ -62,7 +62,7 @@ struct BlockedLink;
 struct DownstreamAddrGroup;
 struct DownstreamAddr;
 
-inline constexpr auto SHRPX_NON_FINAL_RESPONSE_OVERHEAD = 32UZ;
+inline constexpr auto SHRPX_BUFFERED_FIELD_OVERHEAD = 32UZ;
 
 class FieldStore {
 public:
@@ -81,6 +81,8 @@ public:
   size_t buffer_size() const { return buffer_size_; }
 
   size_t num_fields() const { return headers_.size() + trailers_.size(); }
+
+  size_t num_buffered_fields() const { return num_buffered_fields_; }
 
   // Returns pointer to the header field with the name |name|.  If
   // multiple header have |name| as name, return last occurrence from
@@ -103,6 +105,14 @@ public:
 
   void add_header_token(std::string_view name, std::string_view value,
                         bool no_index, int32_t token);
+
+  std::expected<void, Error> verify_request_add_field_limit(size_t n);
+
+  std::expected<void, Error> verify_request_append_field_limit(size_t n);
+
+  std::expected<void, Error> verify_response_add_field_limit(size_t n);
+
+  std::expected<void, Error> verify_response_append_field_limit(size_t n);
 
   // Adds header field name |name|.  First, the copy of header field
   // name pointed by name.c_str() of length name.size() is made, and
@@ -150,6 +160,8 @@ private:
   // This could also be increased by add_extra_buffer_size() to take
   // into account for request URI in case of HTTP/1.x request.
   size_t buffer_size_{};
+  // The number of the buffered fields.
+  size_t num_buffered_fields_{};
   bool header_key_prev_{};
   bool trailer_key_prev_{};
 };

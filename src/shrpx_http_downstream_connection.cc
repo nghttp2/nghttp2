@@ -913,24 +913,6 @@ void HttpDownstreamConnection::force_resume_read() {
 }
 
 namespace {
-std::expected<void, Error>
-ensure_header_field_buffer(const Downstream *downstream,
-                           const HttpConfig &httpconf, size_t len) {
-  auto &resp = downstream->response();
-
-  if (resp.fs.buffer_size() + len > httpconf.response_header_field_buffer) {
-    if (log_enabled(INFO)) {
-      Log{INFO, downstream} << "Too large header header field size="
-                            << resp.fs.buffer_size() + len;
-    }
-    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
-  }
-
-  return {};
-}
-} // namespace
-
-namespace {
 int htp_msg_begincb(llhttp_t *htp) {
   auto downstream = static_cast<Downstream *>(htp->data);
 
@@ -1021,13 +1003,12 @@ int htp_hdrs_completecb(llhttp_t *htp) {
   if (downstream->get_non_final_response()) {
     // Charge extra buffer size for the non-final response to deal
     // with those that do not have fields.
-    if (auto rv = ensure_header_field_buffer(downstream, config->http,
-                                             SHRPX_NON_FINAL_RESPONSE_OVERHEAD);
-        !rv) {
+    if (!resp.fs.verify_response_append_field_limit(
+          SHRPX_BUFFERED_FIELD_OVERHEAD)) {
       return -1;
     }
 
-    resp.fs.add_extra_buffer_size(SHRPX_NON_FINAL_RESPONSE_OVERHEAD);
+    resp.fs.add_extra_buffer_size(SHRPX_BUFFERED_FIELD_OVERHEAD);
 
     // Reset content-length because we reuse same Downstream for the
     // next response.
@@ -1114,40 +1095,21 @@ int htp_hdrs_completecb(llhttp_t *htp) {
 } // namespace
 
 namespace {
-std::expected<void, Error>
-ensure_max_header_fields(const Downstream *downstream,
-                         const HttpConfig &httpconf) {
-  auto &resp = downstream->response();
-
-  if (resp.fs.num_fields() >= httpconf.max_response_header_fields) {
-    if (log_enabled(INFO)) {
-      Log{INFO, downstream} << "Too many header field num="
-                            << resp.fs.num_fields() + 1;
-    }
-    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
-  }
-
-  return {};
-}
-} // namespace
-
-namespace {
 int htp_hdr_keycb(llhttp_t *htp, const char *data, size_t len) {
   auto downstream = static_cast<Downstream *>(htp->data);
   auto &resp = downstream->response();
-  auto &httpconf = get_config()->http;
-
-  if (!ensure_header_field_buffer(downstream, httpconf, len)) {
-    return -1;
-  }
 
   auto name = std::string_view{data, len};
 
   if (downstream->get_response_state() == DownstreamState::INITIAL) {
     if (resp.fs.header_key_prev()) {
+      if (!resp.fs.verify_response_append_field_limit(name.size())) {
+        return -1;
+      }
+
       resp.fs.append_last_header_key(name);
     } else {
-      if (!ensure_max_header_fields(downstream, httpconf)) {
+      if (!resp.fs.verify_response_add_field_limit(name.size())) {
         return -1;
       }
       resp.fs.alloc_add_header_name(name);
@@ -1155,9 +1117,13 @@ int htp_hdr_keycb(llhttp_t *htp, const char *data, size_t len) {
   } else {
     // trailer part
     if (resp.fs.trailer_key_prev()) {
+      if (!resp.fs.verify_response_append_field_limit(name.size())) {
+        return -1;
+      }
+
       resp.fs.append_last_trailer_key(name);
     } else {
-      if (!ensure_max_header_fields(downstream, httpconf)) {
+      if (!resp.fs.verify_response_add_field_limit(name.size())) {
         // Could not ignore this trailer field easily, since we may
         // get its value in htp_hdr_valcb, and it will be added to
         // wrong place or crash if trailer fields are currently empty.
@@ -1174,13 +1140,12 @@ namespace {
 int htp_hdr_valcb(llhttp_t *htp, const char *data, size_t len) {
   auto downstream = static_cast<Downstream *>(htp->data);
   auto &resp = downstream->response();
-  auto &httpconf = get_config()->http;
-
-  if (!ensure_header_field_buffer(downstream, httpconf, len)) {
-    return -1;
-  }
 
   auto value = std::string_view{data, len};
+
+  if (!resp.fs.verify_response_append_field_limit(value.size())) {
+    return -1;
+  }
 
   if (downstream->get_response_state() == DownstreamState::INITIAL) {
     resp.fs.append_last_header_value(value);

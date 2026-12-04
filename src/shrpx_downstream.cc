@@ -479,9 +479,11 @@ void Downstream::crumble_request_cookie(std::vector<nghttp2_nv> &nva) {
 }
 
 namespace {
-void add_header(size_t &sum, HeaderRefs &headers, std::string_view name,
-                std::string_view value, bool no_index, int32_t token) {
-  sum += name.size() + value.size();
+void add_header(size_t &sum, size_t &num_buffered_fields, HeaderRefs &headers,
+                std::string_view name, std::string_view value, bool no_index,
+                int32_t token) {
+  sum += name.size() + value.size() + SHRPX_BUFFERED_FIELD_OVERHEAD;
+  ++num_buffered_fields;
   headers.emplace_back(name, value, no_index, token);
 }
 } // namespace
@@ -603,7 +605,60 @@ const HeaderRefs::value_type *FieldStore::header(std::string_view name) const {
 
 void FieldStore::add_header_token(std::string_view name, std::string_view value,
                                   bool no_index, int32_t token) {
-  shrpx::add_header(buffer_size_, headers_, name, value, no_index, token);
+  shrpx::add_header(buffer_size_, num_buffered_fields_, headers_, name, value,
+                    no_index, token);
+}
+
+std::expected<void, Error>
+FieldStore::verify_request_add_field_limit(size_t n) {
+  auto config = get_config();
+  auto &httpconf = config->http;
+
+  if (buffer_size_ + n + SHRPX_BUFFERED_FIELD_OVERHEAD >
+        httpconf.request_header_field_buffer ||
+      num_buffered_fields_ >= httpconf.max_request_header_fields) {
+    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
+  }
+
+  return {};
+}
+
+std::expected<void, Error>
+FieldStore::verify_request_append_field_limit(size_t n) {
+  auto config = get_config();
+  auto &httpconf = config->http;
+
+  if (buffer_size_ + n > httpconf.request_header_field_buffer) {
+    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
+  }
+
+  return {};
+}
+
+std::expected<void, Error>
+FieldStore::verify_response_add_field_limit(size_t n) {
+  auto config = get_config();
+  auto &httpconf = config->http;
+
+  if (buffer_size_ + n + SHRPX_BUFFERED_FIELD_OVERHEAD >
+        httpconf.response_header_field_buffer ||
+      num_buffered_fields_ >= httpconf.max_response_header_fields) {
+    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
+  }
+
+  return {};
+}
+
+std::expected<void, Error>
+FieldStore::verify_response_append_field_limit(size_t n) {
+  auto config = get_config();
+  auto &httpconf = config->http;
+
+  if (buffer_size_ + n > httpconf.response_header_field_buffer) {
+    return std::unexpected{Error::HTTP_FIELD_TOO_LARGE};
+  }
+
+  return {};
 }
 
 void FieldStore::alloc_add_header_name(std::string_view name) {
@@ -633,7 +688,8 @@ void FieldStore::add_trailer_token(std::string_view name,
                                    int32_t token) {
   // Header size limit should be applied to all header and trailer
   // fields combined.
-  shrpx::add_header(buffer_size_, trailers_, name, value, no_index, token);
+  shrpx::add_header(buffer_size_, num_buffered_fields_, trailers_, name, value,
+                    no_index, token);
 }
 
 void FieldStore::alloc_add_trailer_name(std::string_view name) {

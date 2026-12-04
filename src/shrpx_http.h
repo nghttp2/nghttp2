@@ -107,10 +107,6 @@ std::string_view create_altsvc_header_value(BlockAllocator &balloc,
 // Otherwise returns false.
 bool check_http_scheme(std::string_view scheme, bool encrypted);
 
-// compute_max_header_list_size computes the value of
-// SETTINGS_MAX_HEADER_LIST_SIZE based on the field limits.
-size_t compute_max_header_list_size(size_t field_buffer, size_t max_fields);
-
 } // namespace http
 
 } // namespace shrpx

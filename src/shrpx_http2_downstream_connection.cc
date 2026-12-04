@@ -289,7 +289,7 @@ std::expected<void, Error> Http2DownstreamConnection::push_request_headers() {
   if (!http2conf.no_cookie_crumbling) {
     num_cookies = downstream_->count_crumble_request_cookie();
 
-    if (req.fs.num_fields() + num_cookies >
+    if (req.fs.num_buffered_fields() + num_cookies >
         httpconf.max_request_header_fields) {
       num_cookies = 0;
     }
