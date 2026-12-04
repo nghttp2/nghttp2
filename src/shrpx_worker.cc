@@ -1156,15 +1156,6 @@ Worker::create_quic_server_socket(UpstreamAddr &faddr) {
 #  endif // !defined(SOCK_NONBLOCK)
 
     int val = 1;
-    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val,
-                   static_cast<socklen_t>(sizeof(val))) == -1) {
-      auto error = errno;
-      Log{WARN} << "Failed to set SO_REUSEADDR option to listener socket: "
-                << xsi_strerror(error, errbuf.data(), errbuf.size());
-      close(fd);
-      continue;
-    }
-
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &val,
                    static_cast<socklen_t>(sizeof(val))) == -1) {
       auto error = errno;
