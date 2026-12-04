@@ -148,9 +148,9 @@ int cert_compress(SSL *ssl, CBB *out, const uint8_t *in, size_t in_len) {
     return 0;
   }
 
-  if (BrotliEncoderCompress(BROTLI_MAX_QUALITY, BROTLI_DEFAULT_WINDOW,
-                            BROTLI_MODE_GENERIC, in_len, in, &compressed_size,
-                            dest) != BROTLI_TRUE) {
+  if (BrotliEncoderCompress(CERTIFICATE_COMPRESSION_BROTLI_QUALITY,
+                            BROTLI_DEFAULT_WINDOW, BROTLI_MODE_GENERIC, in_len,
+                            in, &compressed_size, dest) != BROTLI_TRUE) {
     return 0;
   }
 

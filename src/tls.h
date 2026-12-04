@@ -114,6 +114,7 @@ std::expected<void, Error> ssl_ctx_set_proto_versions(SSL_CTX *ssl_ctx, int min,
                                                       int max);
 
 inline constexpr uint16_t CERTIFICATE_COMPRESSION_ALGO_BROTLI = 2;
+inline constexpr int CERTIFICATE_COMPRESSION_BROTLI_QUALITY = 5;
 
 #if defined(NGHTTP2_OPENSSL_IS_BORINGSSL) && defined(HAVE_LIBBROTLI)
 int cert_compress(SSL *ssl, CBB *out, const uint8_t *in, size_t in_len);
