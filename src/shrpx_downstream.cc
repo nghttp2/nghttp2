@@ -1004,7 +1004,11 @@ std::expected<void, Error> Downstream::inspect_http1_request() {
         // Section 4.1).  Setting ConnectProto::WEBSOCKET makes
         // backend connection send GET (or extended CONNECT)
         // regardless of req_.method, so only accept it for GET.
-        if (util::strieq("websocket"sv, val)) {
+        if (util::strieq("websocket"sv, val) &&
+            std::ranges::any_of(req_.fs.headers(), [](const auto &kv) {
+              return kv.token == http2::HD_CONNECTION &&
+                     http2::contains_token(kv.value, "upgrade"sv);
+            })) {
           req_.upgrade_request = true;
           req_.connect_proto = ConnectProto::WEBSOCKET;
         } else {

@@ -1827,8 +1827,8 @@ bool tls_hostname_match(std::string_view pattern, std::string_view hostname) {
   // - '*' must be the left most label on its own.
   // - '*' must not be included more than once.
   // - At least 2 dots are required to enable wildcard match.
-  if (!pattern.starts_with("*.") || pattern.substr(2).contains('*') ||
-      !pattern.substr(2).contains('.')) {
+  if (pattern.empty() || pattern.back() == '.' || !pattern.starts_with("*.") ||
+      pattern.substr(2).contains('*') || !pattern.substr(2).contains('.')) {
     return util::strieq(pattern, hostname);
   }
 
@@ -1920,25 +1920,10 @@ std::expected<void, Error> verify_numeric_hostname(X509 *cert,
         return {};
       }
     }
-
-    // No CN fallback if SAN is found.
-    return std::unexpected{Error::TLS_VERIFY_PEER};
   }
 
-  auto maybe_cn = get_common_name(cert);
-  if (!maybe_cn) {
-    return std::unexpected{Error::TLS_VERIFY_PEER};
-  }
-
-  auto cn = *maybe_cn;
-  auto cn_d = defer([cn] { OPENSSL_free(const_cast<char *>(cn.data())); });
-
-  // cn is not NULL terminated
-  if (hostname != cn) {
-    return std::unexpected{Error::TLS_VERIFY_PEER};
-  }
-
-  return {};
+  // No CN fallback as per RFC 9525.
+  return std::unexpected{Error::TLS_VERIFY_PEER};
 }
 
 std::expected<void, Error> verify_dns_hostname(X509 *cert,
@@ -1969,45 +1954,15 @@ std::expected<void, Error> verify_dns_hostname(X509 *cert,
         continue;
       }
 
-      if (name[len - 1] == '.') {
-        --len;
-        if (len == 0) {
-          continue;
-        }
-      }
-
       if (tls_hostname_match(as_string_view(name, static_cast<size_t>(len)),
                              hostname)) {
         return {};
       }
     }
-
-    // No CN fallback if SAN is found.
-    return std::unexpected{Error::TLS_VERIFY_PEER};
   }
 
-  auto maybe_cn = get_common_name(cert);
-  if (!maybe_cn) {
-    return std::unexpected{Error::TLS_VERIFY_PEER};
-  }
-
-  auto cn = *maybe_cn;
-  auto cn_d = defer([cn] { OPENSSL_free(const_cast<char *>(cn.data())); });
-
-  assert(!cn.empty());
-
-  if (cn[cn.size() - 1] == '.') {
-    if (cn.size() == 1) {
-      return std::unexpected{Error::TLS_VERIFY_PEER};
-    }
-    cn = std::string_view{cn.data(), cn.size() - 1};
-  }
-
-  if (!tls_hostname_match(cn, hostname)) {
-    return std::unexpected{Error::TLS_VERIFY_PEER};
-  }
-
-  return {};
+  // No CN fallback as per RFC 9525.
+  return std::unexpected{Error::TLS_VERIFY_PEER};
 }
 
 namespace {

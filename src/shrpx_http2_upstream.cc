@@ -2020,8 +2020,7 @@ std::expected<void, Error> Http2Upstream::on_timeout(Downstream *downstream) {
 
 void Http2Upstream::on_handler_delete() {
   for (auto d = downstream_queue_.get_downstreams(); d; d = d->dlnext) {
-    if (d->get_dispatch_state() == DispatchState::ACTIVE &&
-        d->accesslog_ready()) {
+    if (d->accesslog_ready()) {
       handler_->write_accesslog(d);
     }
   }

@@ -206,6 +206,8 @@ void test_shrpx_tls_tls_hostname_match(void) {
   assert_false(tls::tls_hostname_match("example.com", "nghttp2.org"));
   assert_false(tls::tls_hostname_match("www.example.com", "example.com"));
   assert_false(tls::tls_hostname_match("example.com", "www.example.com"));
+  assert_false(tls::tls_hostname_match("*.example.com.", "www.example.com."));
+  assert_true(tls::tls_hostname_match("www.example.com.", "www.example.com."));
 }
 
 static X509 *load_cert(const char *path) {
@@ -250,7 +252,7 @@ void test_shrpx_tls_verify_numeric_hostname(void) {
   }
 
   {
-    // CommonName is not used if SAN is available
+    // Only SAN is used
     static constexpr auto ipaddr = "192.168.0.1"sv;
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/ipaddr.crt");
 
@@ -261,17 +263,18 @@ void test_shrpx_tls_verify_numeric_hostname(void) {
   }
 
   {
-    // Successful IPv4 address match in CommonName
+    // CommonName is not used
     static constexpr auto ipaddr = "127.0.0.1"sv;
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/nosan_ip.crt");
 
-    assert_ok(tls::verify_numeric_hostname(cert, ipaddr));
+    assert_err(Error::TLS_VERIFY_PEER,
+               tls::verify_numeric_hostname(cert, ipaddr));
 
     X509_free(cert);
   }
 
   {
-    // Presence of SAN prevents CN fallback
+    // CommonName is not used
     static constexpr auto ipaddr = "127.0.0.1"sv;
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/dnssan_ip.crt");
 
@@ -302,7 +305,7 @@ void test_shrpx_tls_verify_dns_hostname(void) {
   }
 
   {
-    // CommonName is not used if SAN is available.
+    // Only SAN is used
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/verify_hostname.crt");
 
     assert_err(Error::TLS_VERIFY_PEER,
@@ -312,16 +315,17 @@ void test_shrpx_tls_verify_dns_hostname(void) {
   }
 
   {
-    // Successful DNS name match in CommonName
+    // CommonName is not used
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/nosan.crt");
 
-    assert_ok(tls::verify_dns_hostname(cert, "localhost"sv));
+    assert_err(Error::TLS_VERIFY_PEER,
+               tls::verify_dns_hostname(cert, "localhost"sv));
 
     X509_free(cert);
   }
 
   {
-    // Presence of SAN prevents CN fallback
+    // CommonName is not used
     auto cert = load_cert(NGHTTP2_SRC_DIR "/testdata/ipsan_dns.crt");
 
     assert_err(Error::TLS_VERIFY_PEER,
