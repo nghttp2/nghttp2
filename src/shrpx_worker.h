@@ -314,7 +314,9 @@ public:
          ConnectionHandler *conn_handler,
          std::shared_ptr<DownstreamConfig> downstreamconf);
   ~Worker();
-  void run_async();
+#ifndef NOTHREADS
+  void run_async(std::shared_future<bool> start);
+#endif // !defined(NOTHREADS)
   void wait();
   void process_events();
   // Queues |event| to this worker.  It returns false, and |event| is

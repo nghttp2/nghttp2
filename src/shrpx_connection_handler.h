@@ -127,9 +127,14 @@ public:
   ~ConnectionHandler();
   // Creates Worker object for single threaded configuration.
   std::expected<void, Error> create_single_worker();
+#ifndef NOTHREADS
   // Creates |num| Worker objects for multi threaded configuration.
   // The |num| must be strictly more than 1.
   std::expected<void, Error> create_worker_thread(size_t num);
+  void start_worker_thread();
+  void cancel_worker_thread();
+  void join_worker();
+#endif // !defined(NOTHREADS)
   void
   set_ticket_keys_to_worker(const std::shared_ptr<TicketKeys> &ticket_keys);
   void worker_reopen_log_files();
@@ -140,7 +145,6 @@ public:
   void graceful_shutdown_worker();
   void set_graceful_shutdown(bool f);
   bool get_graceful_shutdown() const;
-  void join_worker();
 
   void set_tls_ticket_key_memcached_dispatcher(
     std::unique_ptr<MemcachedDispatcher> dispatcher);
@@ -262,6 +266,7 @@ private:
   ev_async serial_event_asyncev_;
 #ifndef NOTHREADS
   std::future<void> thread_join_fut_;
+  std::promise<bool> worker_start_;
 #endif // defined(NOTHREADS)
   size_t tls_ticket_key_memcached_get_retry_count_{};
   size_t tls_ticket_key_memcached_fail_count_{};

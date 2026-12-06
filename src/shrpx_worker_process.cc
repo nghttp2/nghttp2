@@ -624,17 +624,18 @@ worker_process_event_loop(WorkerProcessConfig *wpconf) {
                  << xsi_strerror(rv, errbuf.data(), errbuf.size());
       return std::unexpected{Error::LIBC};
     }
-#endif // !defined(NOTHREADS)
 
     if (auto rv = conn_handler->create_worker_thread(config->num_worker); !rv) {
       return rv;
     }
 
-#ifndef NOTHREADS
     rv = pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
     if (rv != 0) {
       Log{ERROR} << "Unblocking SIGCHLD failed: "
                  << xsi_strerror(rv, errbuf.data(), errbuf.size());
+
+      conn_handler->cancel_worker_thread();
+
       return std::unexpected{Error::LIBC};
     }
 #endif // !defined(NOTHREADS)
@@ -657,6 +658,12 @@ worker_process_event_loop(WorkerProcessConfig *wpconf) {
     nb.get()
 #endif // defined(HAVE_NEVERBLEED)
   );
+
+#ifndef NOTHREADS
+  if (!config->single_thread) {
+    conn_handler->start_worker_thread();
+  }
+#endif // !defined(NOTHREADS)
 
   ev_io ipcev;
   ev_io_init(&ipcev, ipc_readcb, wpconf->ipc_fd, EV_READ);

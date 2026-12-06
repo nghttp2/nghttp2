@@ -212,8 +212,8 @@ std::expected<void, Error> ConnectionHandler::create_single_worker() {
   return {};
 }
 
-std::expected<void, Error> ConnectionHandler::create_worker_thread(size_t num) {
 #ifndef NOTHREADS
+std::expected<void, Error> ConnectionHandler::create_worker_thread(size_t num) {
   assert(workers_.size() == 0);
 
   cert_tree_ = tls::create_cert_lookup_tree();
@@ -307,17 +307,22 @@ std::expected<void, Error> ConnectionHandler::create_worker_thread(size_t num) {
     Log{NOTICE, this} << "Created worker thread #" << workers_.size() - 1;
   }
 
-  for (auto &worker : workers_) {
-    worker->run_async();
-  }
+  auto start = worker_start_.get_future().share();
 
-#endif // !defined(NOTHREADS)
+  for (auto &worker : workers_) {
+    worker->run_async(start);
+  }
 
   return {};
 }
 
+void ConnectionHandler::start_worker_thread() { worker_start_.set_value(true); }
+
+void ConnectionHandler::cancel_worker_thread() {
+  worker_start_.set_value(false);
+}
+
 void ConnectionHandler::join_worker() {
-#ifndef NOTHREADS
   int n = 0;
 
   if (log_enabled(INFO)) {
@@ -332,8 +337,8 @@ void ConnectionHandler::join_worker() {
     }
     ++n;
   }
-#endif // !defined(NOTHREADS)
 }
+#endif // !defined(NOTHREADS)
 
 void ConnectionHandler::graceful_shutdown_worker() {
   if (single_worker_) {
