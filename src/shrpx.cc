@@ -299,7 +299,8 @@ void worker_process_set_termination_deadline(WorkerProcess *wp,
                                              struct ev_loop *loop) {
   auto config = get_config();
 
-  if (!(config->worker_process_grace_shutdown_period > 0.)) {
+  if (!(config->worker_process_grace_shutdown_period > 0.) ||
+      wp->termination_deadline.time_since_epoch().count() != 0) {
     return;
   }
 
