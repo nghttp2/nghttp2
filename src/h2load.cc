@@ -690,6 +690,11 @@ void Client::disconnect() {
   ev_timer_stop(worker->loop, &rps_watcher);
   ev_timer_stop(worker->loop, &request_timeout_watcher);
   streams.clear();
+  // No stream survives the connection.  on_stream_close does not
+  // decrement rps_req_inflight for the final stream (e.g., HTTP/1.1
+  // response with "Connection: close"), and is not called for the
+  // streams that are still in flight.
+  rps_req_inflight = 0;
   session.reset();
   wb.reset();
   state = CLIENT_IDLE;
