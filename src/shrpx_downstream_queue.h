@@ -66,7 +66,16 @@ public:
     size_t num_active{};
   };
 
-  using HostEntryMap = std::unordered_map<std::string_view, HostEntry>;
+  struct HostKeyHash {
+    size_t operator()(std::string_view key) const noexcept;
+  };
+
+  struct HostKeyEqual {
+    bool operator()(std::string_view a, std::string_view b) const noexcept;
+  };
+
+  using HostEntryMap =
+    std::unordered_map<std::string_view, HostEntry, HostKeyHash, HostKeyEqual>;
 
   // conn_max_per_host == 0 means no limit for downstream connection.
   DownstreamQueue(size_t conn_max_per_host = 0, bool unified_host = true);

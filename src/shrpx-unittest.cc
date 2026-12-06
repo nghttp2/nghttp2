@@ -51,6 +51,7 @@
 #endif // defined(ENABLE_HTTP3)
 #include "allocator_test.h"
 #include "hash_test.h"
+#include "shrpx_downstream_queue_test.h"
 
 int main(int argc, char *argv[]) {
   shrpx::create_config();
@@ -64,6 +65,7 @@ int main(int argc, char *argv[]) {
     shrpx::router_suite,
     shrpx::http2_suite,
     shrpx::util_suite,
+    shrpx::downstream_queue_suite,
     gzip_suite,
     buffer_suite,
     memchunk_suite,

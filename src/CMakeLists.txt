@@ -187,6 +187,7 @@ if(ENABLE_APP)
       shrpx_worker_test.cc
       shrpx_http_test.cc
       shrpx_router_test.cc
+      shrpx_downstream_queue_test.cc
       http2_test.cc
       util_test.cc
       nghttp2_gzip_test.c

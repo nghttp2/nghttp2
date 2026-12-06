@@ -1133,8 +1133,13 @@ parse_downstream_params(std::string_view src_params) {
     } else if (util::strieq("upgrade-scheme"sv, param)) {
       out.upgrade_scheme = true;
     } else if (util::istarts_with(param, "mruby="sv)) {
+#ifdef HAVE_MRUBY
       auto valstr = std::string_view{first + str_size("mruby="), end};
       out.mruby = valstr;
+#else  // !defined(HAVE_MRUBY)
+      Log{WARN} << "backend: mruby: ignored because mruby support is disabled "
+                   "at build time";
+#endif // !defined(HAVE_MRUBY)
     } else if (util::istarts_with(param, "read-timeout="sv)) {
       auto maybe_timeout = parse_downstream_param_duration(
         "read-timeout"sv,
