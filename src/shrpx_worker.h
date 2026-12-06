@@ -288,9 +288,10 @@ struct QUICPacket {
 enum class WorkerEventType {
   REOPEN_LOG = 0x02,
   GRACEFUL_SHUTDOWN = 0x03,
-  REPLACE_DOWNSTREAM = 0x04,
+  IMMEDIATE_SHUTDOWN = 0x04,
+  REPLACE_DOWNSTREAM = 0x05,
 #ifdef ENABLE_HTTP3
-  QUIC_PKT_FORWARD = 0x05,
+  QUIC_PKT_FORWARD = 0x06,
 #endif // defined(ENABLE_HTTP3)
 };
 

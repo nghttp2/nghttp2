@@ -338,6 +338,24 @@ void ConnectionHandler::join_worker() {
     ++n;
   }
 }
+
+void ConnectionHandler::immediate_shutdown_worker() {
+  if (single_worker_) {
+    return;
+  }
+
+  if (log_enabled(INFO)) {
+    Log{INFO, this} << "Sending immediate shutdown signal to worker";
+  }
+
+  for (auto &worker : workers_) {
+    worker->send(WorkerEvent{
+      .type = WorkerEventType::IMMEDIATE_SHUTDOWN,
+    });
+  }
+
+  join_worker();
+}
 #endif // !defined(NOTHREADS)
 
 void ConnectionHandler::graceful_shutdown_worker() {

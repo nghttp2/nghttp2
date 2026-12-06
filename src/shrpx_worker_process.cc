@@ -682,6 +682,9 @@ worker_process_event_loop(WorkerProcessConfig *wpconf) {
   }
 
   if (auto rv = send_ready_event(wpconf->ready_ipc_fd); !rv) {
+#ifndef NOTHREADS
+    conn_handler->immediate_shutdown_worker();
+#endif // !defined(NOTHREADS)
     return rv;
   }
 

@@ -547,6 +547,12 @@ void Worker::process_events() {
       }
 
       break;
+    case WorkerEventType::IMMEDIATE_SHUTDOWN:
+      Log{NOTICE, this} << "Immediate shutdown commencing";
+
+      ev_break(loop_);
+
+      return;
     case WorkerEventType::REPLACE_DOWNSTREAM:
       Log{NOTICE, this} << "Replace downstream";
 

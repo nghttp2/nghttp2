@@ -134,6 +134,7 @@ public:
   void start_worker_thread();
   void cancel_worker_thread();
   void join_worker();
+  void immediate_shutdown_worker();
 #endif // !defined(NOTHREADS)
   void
   set_ticket_keys_to_worker(const std::shared_ptr<TicketKeys> &ticket_keys);
