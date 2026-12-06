@@ -334,6 +334,10 @@ int stream_close(ngtcp2_conn *conn, uint32_t flags, int64_t stream_id,
 std::expected<void, Error>
 Http3Upstream::stream_close(int64_t stream_id, uint64_t app_error_code) {
   if (!httpconn_) {
+    if (ngtcp2_is_bidi_stream(stream_id)) {
+      ngtcp2_conn_extend_max_streams_bidi(conn_, 1);
+    }
+
     return {};
   }
 
@@ -2522,6 +2526,10 @@ int http_stream_close(nghttp3_conn *conn, int64_t stream_id,
   auto downstream = static_cast<Downstream *>(stream_user_data);
 
   if (!downstream) {
+    if (ngtcp2_is_bidi_stream(stream_id)) {
+      ngtcp2_conn_extend_max_streams_bidi(upstream->get_conn(), 1);
+    }
+
     return 0;
   }
 
