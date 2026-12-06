@@ -100,7 +100,8 @@ static int check_pseudo_header(nghttp2_stream *stream, const nghttp2_hd_nv *nv,
 static int expect_response_body(nghttp2_stream *stream) {
   return (stream->http_flags & NGHTTP2_HTTP_FLAG_METH_HEAD) == 0 &&
          stream->status_code / 100 != 1 && stream->status_code != 304 &&
-         stream->status_code != 204;
+         ((stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT) ||
+          stream->status_code != 204);
 }
 
 /* For "http" or "https" URIs, OPTIONS request may have "*" in :path
@@ -353,7 +354,8 @@ static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv) {
     break;
   }
   case NGHTTP2_TOKEN_CONTENT_LENGTH: {
-    if (stream->status_code == 204) {
+    if (stream->status_code == 204 &&
+        !(stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT)) {
       /* content-length header field in 204 response is prohibited by
          RFC 7230.  But some widely used servers send content-length:
          0.  Until they get fixed, we ignore it. */

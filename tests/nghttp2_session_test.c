@@ -12974,6 +12974,7 @@ void test_nghttp2_session_recv_after_goaway(void) {
 typedef struct check_http_opts {
   int server;
   int connect_protocol;
+  int connect_method;
 } check_http_opts;
 
 static void check_nghttp2_http_recv_headers_fail(check_http_opts opts,
@@ -12993,6 +12994,7 @@ static void check_nghttp2_http_recv_headers_fail(check_http_opts opts,
     .on_invalid_frame_recv_callback = on_invalid_frame_recv_callback,
   };
   int32_t stream_id = 1;
+  nghttp2_stream *stream;
 
   mem = nghttp2_mem_default();
   frame_pack_bufs_init(&bufs);
@@ -13011,9 +13013,15 @@ static void check_nghttp2_http_recv_headers_fail(check_http_opts opts,
 
   if (stream_state != -1) {
     if (nghttp2_session_is_my_stream_id(session, stream_id)) {
-      open_sent_stream2(session, stream_id, (nghttp2_stream_state)stream_state);
+      stream = open_sent_stream2(session, stream_id,
+                                 (nghttp2_stream_state)stream_state);
     } else {
-      open_recv_stream2(session, stream_id, (nghttp2_stream_state)stream_state);
+      stream = open_recv_stream2(session, stream_id,
+                                 (nghttp2_stream_state)stream_state);
+    }
+
+    if (!opts.server && opts.connect_method) {
+      stream->http_flags |= NGHTTP2_HTTP_FLAG_METH_CONNECT;
     }
   }
 
@@ -13057,6 +13065,7 @@ static void check_nghttp2_http_recv_headers_ok(check_http_opts opts,
     .on_invalid_frame_recv_callback = on_invalid_frame_recv_callback,
   };
   int32_t stream_id = 1;
+  nghttp2_stream *stream;
 
   mem = nghttp2_mem_default();
   frame_pack_bufs_init(&bufs);
@@ -13075,9 +13084,15 @@ static void check_nghttp2_http_recv_headers_ok(check_http_opts opts,
 
   if (stream_state != -1) {
     if (nghttp2_session_is_my_stream_id(session, stream_id)) {
-      open_sent_stream2(session, stream_id, (nghttp2_stream_state)stream_state);
+      stream = open_sent_stream2(session, stream_id,
+                                 (nghttp2_stream_state)stream_state);
     } else {
-      open_recv_stream2(session, stream_id, (nghttp2_stream_state)stream_state);
+      stream = open_recv_stream2(session, stream_id,
+                                 (nghttp2_stream_state)stream_state);
+    }
+
+    if (!opts.server && opts.connect_method) {
+      stream->http_flags |= NGHTTP2_HTTP_FLAG_METH_CONNECT;
     }
   }
 
@@ -13311,6 +13326,14 @@ void test_nghttp2_http_mandatory_headers(void) {
                                        clnonzero204_resnv,
                                        ARRLEN(clnonzero204_resnv));
 
+  /* response header has nonzero content-length with 204 status code
+     against CONNECT request */
+  check_nghttp2_http_recv_headers_ok(
+    (check_http_opts){
+      .connect_method = 1,
+    },
+    NGHTTP2_STREAM_OPENING, clnonzero204_resnv, ARRLEN(clnonzero204_resnv));
+
   /* status code 101 should not be used in HTTP/2 because it is used
      for HTTP Upgrade which HTTP/2 removes. */
   check_nghttp2_http_recv_headers_fail(
@@ -13442,6 +13465,10 @@ void test_nghttp2_http_content_length(void) {
     MAKE_NV("te", "trailers"),
     MAKE_NV("content-length", "9000000000"),
   };
+  static const nghttp2_nv cl204_resnv[] = {
+    MAKE_NV(":status", "204"),
+    MAKE_NV("content-length", "117"),
+  };
   static const nghttp2_nv cl_reqnv[] = {
     MAKE_NV(":path", "/"),        MAKE_NV(":method", "PUT"),
     MAKE_NV(":scheme", "https"),  MAKE_NV("te", "trailers"),
@@ -13468,6 +13495,23 @@ void test_nghttp2_http_content_length(void) {
   assert_null(nghttp2_session_get_next_ob_item(session));
   assert_int64(9000000000LL, ==, stream->content_length);
   assert_int32(200, ==, stream->status_code);
+
+  nghttp2_bufs_reset(&bufs);
+
+  stream = open_sent_stream2(session, 3, NGHTTP2_STREAM_OPENING);
+  stream->http_flags |= NGHTTP2_HTTP_FLAG_METH_CONNECT;
+
+  rv = pack_headers(&bufs, &deflater, 3, NGHTTP2_FLAG_END_HEADERS, cl204_resnv,
+                    ARRLEN(cl204_resnv), mem);
+  assert_ptrdiff(0, ==, rv);
+
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_buf_len(&bufs.head->buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(&bufs.head->buf), ==, rv);
+  assert_null(nghttp2_session_get_next_ob_item(session));
+  assert_int64(-1, ==, stream->content_length);
+  assert_int32(204, ==, stream->status_code);
 
   nghttp2_hd_deflate_free(&deflater);
 
