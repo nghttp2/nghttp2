@@ -463,10 +463,17 @@ void Worker::wait() {
 #endif // !defined(NOTHREADS)
 }
 
-void Worker::run_async() {
 #ifndef NOTHREADS
-  fut_ = std::async(std::launch::async, [this] {
+void Worker::run_async(std::shared_future<bool> start) {
+  fut_ = std::async(std::launch::async, [this, start = std::move(start)] {
     (void)reopen_log_files(get_config()->logging);
+
+    start.wait();
+
+    if (!start.get()) {
+      return;
+    }
+
     ev_run(loop_);
 
     {
@@ -480,8 +487,8 @@ void Worker::run_async() {
     wc_ecc_fp_free();
 #  endif // defined(NGHTTP2_OPENSSL_IS_WOLFSSL)
   });
-#endif // !defined(NOTHREADS)
 }
+#endif // !defined(NOTHREADS)
 
 bool Worker::send(WorkerEvent event) {
   {
@@ -540,6 +547,12 @@ void Worker::process_events() {
       }
 
       break;
+    case WorkerEventType::IMMEDIATE_SHUTDOWN:
+      Log{NOTICE, this} << "Immediate shutdown commencing";
+
+      ev_break(loop_);
+
+      return;
     case WorkerEventType::REPLACE_DOWNSTREAM:
       Log{NOTICE, this} << "Replace downstream";
 

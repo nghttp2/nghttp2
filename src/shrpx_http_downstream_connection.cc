@@ -955,6 +955,13 @@ int htp_hdrs_completecb(llhttp_t *htp) {
     return -1;
   }
 
+  // llhttp accepts any 3 digits status code.  The one less than 100
+  // is not a valid status code, and cannot be forwarded to upstream
+  // (e.g., HTTP/2 :status must be in the range [100, 999]).
+  if (resp.http_status < 100) {
+    return -1;
+  }
+
   auto dconn = downstream->get_downstream_connection();
 
   downstream->set_downstream_addr_group(dconn->get_downstream_addr_group());
@@ -964,7 +971,7 @@ int htp_hdrs_completecb(llhttp_t *htp) {
   // 204.  Also server MUST NOT send Transfer-Encoding with a status
   // code 2xx to a CONNECT request.  Same holds true with
   // Content-Length.
-  if (resp.http_status == 204) {
+  if (resp.http_status == 204 && req.method != HTTP_CONNECT) {
     if (resp.fs.header(http2::HD_TRANSFER_ENCODING)) {
       return -1;
     }
@@ -994,6 +1001,12 @@ int htp_hdrs_completecb(llhttp_t *htp) {
   // Check upgrade before processing non-final response, since if
   // upgrade succeeded, 101 response is treated as final in nghttpx.
   downstream->check_upgrade_fulfilled_http1();
+
+  // 101 response that does not fulfill upgrade is neither final nor
+  // valid non-final response.  Do not forward it to upstream.
+  if (resp.http_status == 101 && !downstream->get_upgraded()) {
+    return -1;
+  }
 
   if (req.method == HTTP_CONNECT && resp.http_status / 100 == 2 &&
       !downstream->get_upgraded()) {
@@ -1080,6 +1093,15 @@ int htp_hdrs_completecb(llhttp_t *htp) {
       Log{INFO} << "HTTP upgrade success. stream_id="
                 << downstream->get_stream_id();
     }
+
+    // The response ends at the end of the header section, and the
+    // bytes that follow belong to the upgraded protocol or the
+    // tunnel.  Content-Length and Transfer-Encoding in a 2xx response
+    // to CONNECT must be ignored, but llhttp has already seen them
+    // and would use them to frame those bytes.  Returning 2 makes
+    // llhttp skip the body and llhttp_execute() return
+    // HPE_PAUSED_UPGRADE.
+    return 2;
   }
 
   // Ignore the response body. HEAD response may contain
@@ -1182,9 +1204,8 @@ int htp_msg_completecb(llhttp_t *htp) {
     kv.value = util::rstrip(balloc, kv.value);
   }
 
-  // llhttp does not treat "200 connection established" response
-  // against CONNECT request, and in that case, this function is not
-  // called.  But if HTTP Upgrade is made (e.g., WebSocket), this
+  // If the connection is upgraded (a successful CONNECT or HTTP
+  // Upgrade such as WebSocket), htp_hdrs_completecb returns 2, this
   // function is called, and llhttp_execute() returns just after that.
   if (downstream->get_upgraded()) {
     return 0;
@@ -1198,8 +1219,7 @@ int htp_msg_completecb(llhttp_t *htp) {
 
   downstream->set_response_state(DownstreamState::MSG_COMPLETE);
   // Block reading another response message from (broken?)
-  // server. This callback is not called if the connection is
-  // tunneled.
+  // server. This is not reached if the connection is tunneled.
   downstream->pause_read(SHRPX_MSG_BLOCK);
 
   if (!downstream->get_upstream()->on_downstream_body_complete(downstream)) {

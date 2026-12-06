@@ -301,6 +301,8 @@ void continue_timeout_cb(struct ev_loop *loop, ev_timer *w, int revents) {
   auto req = static_cast<Request *>(w->data);
   int error;
 
+  ev_timer_stop(loop, w);
+
   error = nghttp2_submit_data2(client->session, NGHTTP2_FLAG_END_STREAM,
                                req->stream_id, req->data_prd);
 
@@ -1668,7 +1670,14 @@ void check_response_header(nghttp2_session *session, Request *req) {
     return;
   } else if (req->continue_timer) {
     // A final response stops any pending Expect/Continue handshake.
-    req->continue_timer->stop();
+    if (req->status / 100 != 2) {
+      if (ev_is_active(&req->continue_timer->timer)) {
+        req->continue_timer->stop();
+        req->continue_timer->rejected = true;
+      }
+    } else {
+      req->continue_timer->dispatch_continue();
+    }
   }
 
   if (gzip) {
@@ -1804,6 +1813,23 @@ int on_header_callback(nghttp2_session *session, const nghttp2_frame *frame,
 } // namespace
 
 namespace {
+void cancel_unsent_request_body(nghttp2_session *session, Request *req) {
+  if (!req->continue_timer) {
+    return;
+  }
+
+  if (ev_is_active(&req->continue_timer->timer)) {
+    req->continue_timer->stop();
+  } else if (!req->continue_timer->rejected) {
+    return;
+  }
+
+  nghttp2_submit_rst_stream(session, NGHTTP2_FLAG_NONE, req->stream_id,
+                            NGHTTP2_NO_ERROR);
+}
+} // namespace
+
+namespace {
 int on_frame_recv_callback2(nghttp2_session *session,
                             const nghttp2_frame *frame, void *user_data) {
   int rv = 0;
@@ -1825,6 +1851,7 @@ int on_frame_recv_callback2(nghttp2_session *session,
     if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) {
       req->record_response_end_time();
       ++client->success;
+      cancel_unsent_request_body(session, req);
     }
 
     break;
@@ -1862,6 +1889,7 @@ int on_frame_recv_callback2(nghttp2_session *session,
     if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) {
       req->record_response_end_time();
       ++client->success;
+      cancel_unsent_request_body(session, req);
     }
 
     break;

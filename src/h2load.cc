@@ -359,6 +359,20 @@ bool check_stop_client_request_timeout(Client *client, ev_timer *w) {
 } // namespace
 
 namespace {
+// Returns the duration to wait before submitting the request at
+// client->reqidx after the previous one has been submitted.
+std::chrono::steady_clock::duration next_request_delay(const Client *client) {
+  if (client->reqidx == 0) {
+    // reqidx wraps around back to 0.  There is no previous line;
+    // start over from the first line.
+    return config.timings[0];
+  }
+
+  return config.timings[client->reqidx] - config.timings[client->reqidx - 1];
+}
+} // namespace
+
+namespace {
 void client_request_timeout_cb(struct ev_loop *loop, ev_timer *w, int revents) {
   auto client = static_cast<Client *>(w->data);
 
@@ -378,8 +392,7 @@ void client_request_timeout_cb(struct ev_loop *loop, ev_timer *w, int revents) {
     return;
   }
 
-  auto duration =
-    config.timings[client->reqidx] - config.timings[client->reqidx - 1];
+  auto duration = next_request_delay(client);
 
   while (duration < std::chrono::duration<double>(1e-9)) {
     if (!client->submit_request()) {
@@ -392,8 +405,13 @@ void client_request_timeout_cb(struct ev_loop *loop, ev_timer *w, int revents) {
       return;
     }
 
-    duration =
-      config.timings[client->reqidx] - config.timings[client->reqidx - 1];
+    duration = next_request_delay(client);
+    if (client->reqidx == 0) {
+      // if reqidx wraps around back to 0, we used up all lines and
+      // should break.  Otherwise, we never leave this loop if all
+      // lines have zero timing.
+      break;
+    }
   }
 
   client->request_timeout_watcher.repeat = util::ev_tstamp_from(duration);
@@ -690,6 +708,11 @@ void Client::disconnect() {
   ev_timer_stop(worker->loop, &rps_watcher);
   ev_timer_stop(worker->loop, &request_timeout_watcher);
   streams.clear();
+  // No stream survives the connection.  on_stream_close does not
+  // decrement rps_req_inflight for the final stream (e.g., HTTP/1.1
+  // response with "Connection: close"), and is not called for the
+  // streams that are still in flight.
+  rps_req_inflight = 0;
   session.reset();
   wb.reset();
   state = CLIENT_IDLE;
@@ -1317,6 +1340,11 @@ std::expected<void, Error> Client::connection_made() {
     while (duration < std::chrono::duration<double>(1e-9)) {
       if (!submit_request()) {
         process_request_failure();
+        break;
+      }
+      if (req_left == 0) {
+        // no more requests to make.  Do not submit more requests, and
+        // do not start request_timeout_watcher.
         break;
       }
       duration = config.timings[reqidx];
