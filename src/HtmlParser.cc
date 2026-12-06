@@ -45,6 +45,10 @@ std::string_view get_attr(const xmlChar **attrs, std::string_view name) {
   for (; *attrs; attrs += 2) {
     if (util::strieq(std::string_view{reinterpret_cast<const char *>(attrs[0])},
                      name)) {
+      if (!attrs[1]) {
+        return ""sv;
+      }
+
       return std::string_view{reinterpret_cast<const char *>(attrs[1])};
     }
   }
