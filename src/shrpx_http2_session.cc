@@ -114,7 +114,13 @@ void timeoutcb(struct ev_loop *loop, ev_timer *w, int revents) {
   auto conn = static_cast<Connection *>(w->data);
   auto http2session = static_cast<Http2Session *>(conn->data);
 
-  if (w == &conn->rt && !conn->expired_rt()) {
+  // Until the connection is established (including CONNECT to the
+  // proxy and SSL/TLS handshake), the read timer is the deadline of
+  // that step.  It must not be extended just because we have received
+  // some bytes from the peer.
+  if (w == &conn->rt &&
+      http2session->get_state() == Http2SessionState::CONNECTED &&
+      !conn->expired_rt()) {
     return;
   }
 

@@ -359,17 +359,19 @@ std::expected<void, Error> LiveCheck::connected() {
 }
 
 std::expected<void, Error> LiveCheck::tls_handshake() {
-  conn_.last_read = std::chrono::steady_clock::now();
-
   ERR_clear_error();
 
   if (auto rv = conn_.tls_handshake(); !rv) {
     if (rv.error() == Error::TLS_HANDSHAKE_INPROGRESS) {
+      // Do not update conn_.last_read here.  The read timer started
+      // in connected() is the deadline of SSL/TLS handshake.
       return {};
     }
 
     return rv;
   }
+
+  conn_.last_read = std::chrono::steady_clock::now();
 
   if (log_enabled(INFO)) {
     Log{INFO} << "SSL/TLS handshake completed";
