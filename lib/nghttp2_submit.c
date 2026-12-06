@@ -24,6 +24,7 @@
  */
 #include "nghttp2_submit.h"
 
+#include <stdint.h>
 #include <string.h>
 #include <assert.h>
 
@@ -539,6 +540,10 @@ int nghttp2_submit_origin(nghttp2_session *session, uint8_t flags,
   if (nov) {
     for (i = 0; i < nov; ++i) {
       len += ov[i].origin_len;
+    }
+
+    if (nov > SIZE_MAX / sizeof(nghttp2_origin_entry)) {
+      return NGHTTP2_ERR_NOMEM;
     }
 
     if (2 * nov + len > NGHTTP2_MAX_PAYLOADLEN) {

@@ -6174,8 +6174,8 @@ static nghttp2_ssize session_mem_recv(nghttp2_session *session,
             return (nghttp2_ssize)inlen;
           }
 
-          iframe->iv = nghttp2_mem_malloc(mem, sizeof(nghttp2_settings_entry) *
-                                                 iframe->max_niv);
+          iframe->iv = nghttp2_mem_malloc_array(
+            mem, iframe->max_niv, sizeof(nghttp2_settings_entry));
 
           if (!iframe->iv) {
             return NGHTTP2_ERR_NOMEM;

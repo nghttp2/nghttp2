@@ -68,10 +68,14 @@ int nghttp2_pq_push(nghttp2_pq *pq, nghttp2_pq_entry *item) {
     void *nq;
     size_t ncapacity;
 
-    ncapacity = nghttp2_max_size(4, (pq->capacity * 2));
+    ncapacity = nghttp2_max_size(4, pq->capacity);
+    if (ncapacity > SIZE_MAX / 2) {
+      return NGHTTP2_ERR_NOMEM;
+    }
+    ncapacity = nghttp2_max_size(4, ncapacity * 2);
 
-    nq = nghttp2_mem_realloc(pq->mem, pq->q,
-                             ncapacity * sizeof(nghttp2_pq_entry *));
+    nq = nghttp2_mem_realloc_array(pq->mem, pq->q, ncapacity,
+                                   sizeof(nghttp2_pq_entry *));
     if (nq == NULL) {
       return NGHTTP2_ERR_NOMEM;
     }
