@@ -955,6 +955,13 @@ int htp_hdrs_completecb(llhttp_t *htp) {
     return -1;
   }
 
+  // llhttp accepts any 3 digits status code.  The one less than 100
+  // is not a valid status code, and cannot be forwarded to upstream
+  // (e.g., HTTP/2 :status must be in the range [100, 999]).
+  if (resp.http_status < 100) {
+    return -1;
+  }
+
   auto dconn = downstream->get_downstream_connection();
 
   downstream->set_downstream_addr_group(dconn->get_downstream_addr_group());
@@ -994,6 +1001,12 @@ int htp_hdrs_completecb(llhttp_t *htp) {
   // Check upgrade before processing non-final response, since if
   // upgrade succeeded, 101 response is treated as final in nghttpx.
   downstream->check_upgrade_fulfilled_http1();
+
+  // 101 response that does not fulfill upgrade is neither final nor
+  // valid non-final response.  Do not forward it to upstream.
+  if (resp.http_status == 101 && !downstream->get_upgraded()) {
+    return -1;
+  }
 
   if (req.method == HTTP_CONNECT && resp.http_status / 100 == 2 &&
       !downstream->get_upgraded()) {
