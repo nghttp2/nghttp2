@@ -1124,14 +1124,15 @@ bool Downstream::get_expect_final_response() const {
 
 bool Downstream::expect_response_body() const {
   return !resp_.headers_only &&
-         http2::expect_response_body(req_.method, resp_.http_status);
+         (upgraded_ ||
+          http2::expect_response_body(req_.method, resp_.http_status));
 }
 
 bool Downstream::expect_response_trailer() const {
   // In HTTP/2, if final response HEADERS does not bear END_STREAM it
   // is possible trailer fields might come, regardless of request
   // method or status code.
-  return !resp_.headers_only &&
+  return !resp_.headers_only && !upgraded_ &&
          (resp_.http_major == 3 || resp_.http_major == 2);
 }
 
