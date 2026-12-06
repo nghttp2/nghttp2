@@ -28,8 +28,27 @@
 #include <limits>
 
 #include "shrpx_downstream.h"
+#include "util.h"
 
 namespace shrpx {
+
+size_t
+DownstreamQueue::HostKeyHash::operator()(std::string_view key) const noexcept {
+  /* 32 bit FNV-1a: http://isthe.com/chongo/tech/comp/fnv/ */
+  uint32_t h = 2166136261u;
+
+  for (auto c : key) {
+    h ^= static_cast<uint8_t>(util::lowcase(c));
+    h += (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24);
+  }
+
+  return h;
+}
+
+bool DownstreamQueue::HostKeyEqual::operator()(
+  std::string_view a, std::string_view b) const noexcept {
+  return util::strieq(a, b);
+}
 
 DownstreamQueue::HostEntry::HostEntry(ImmutableString &&key)
   : key(std::move(key)) {}
@@ -70,7 +89,23 @@ DownstreamQueue::find_host_entry(std::string_view host) {
 }
 
 std::string_view DownstreamQueue::make_host_key(std::string_view host) const {
-  return unified_host_ ? ""sv : host;
+  if (unified_host_) {
+    return ""sv;
+  }
+
+  auto maybe_host = util::extract_host(host);
+  if (!maybe_host) {
+    return ""sv;
+  }
+
+  host = *maybe_host;
+
+  auto len = host.size();
+
+  for (; len && host[len - 1] == '.'; --len)
+    ;
+
+  return host.substr(0, len);
 }
 
 std::string_view DownstreamQueue::make_host_key(Downstream *downstream) const {
