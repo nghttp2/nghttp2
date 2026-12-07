@@ -90,7 +90,14 @@ inline constexpr size_t SHRPX_QUIC_DECRYPTED_DCIDLEN =
 inline constexpr size_t SHRPX_QUIC_SCIDLEN =
   SHRPX_QUIC_CID_WORKER_ID_OFFSET + SHRPX_QUIC_DECRYPTED_DCIDLEN;
 inline constexpr size_t SHRPX_QUIC_CID_ENCRYPTION_KEYLEN = 16;
-inline constexpr size_t SHRPX_QUIC_STATELESS_RESET_BURST = 100;
+inline constexpr uint64_t SHRPX_QUIC_STATELESS_RESET_BURST = 100;
+inline constexpr uint64_t SHRPX_QUIC_STATELESS_RESET_RATE = 1;
+inline constexpr uint64_t SHRPX_QUIC_CONNECTION_CLOSE_BURST = 100;
+inline constexpr uint64_t SHRPX_QUIC_CONNECTION_CLOSE_RATE = 10;
+inline constexpr uint64_t SHRPX_QUIC_VERSION_NEGOTIATION_BURST = 100;
+inline constexpr uint64_t SHRPX_QUIC_VERSION_NEGOTIATION_RATE = 10;
+inline constexpr uint64_t SHRPX_QUIC_RETRY_BURST = 2000;
+inline constexpr uint64_t SHRPX_QUIC_RETRY_RATE = 1000;
 inline constexpr size_t SHRPX_QUIC_SECRET_RESERVEDLEN = 4;
 inline constexpr size_t SHRPX_QUIC_SECRETLEN = 32;
 inline constexpr size_t SHRPX_QUIC_SALTLEN = 32;

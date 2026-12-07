@@ -700,6 +700,8 @@ std::expected<void, Error> HttpDownstreamConnection::push_request_headers() {
   // enables us to send headers and data in one writev system call.
   if (req.method == HTTP_CONNECT ||
       downstream_->get_blocked_request_buf()->rleft() ||
+      downstream_->get_blocked_request_data_eof() ||
+      downstream_->request_buf_full() ||
       (!req.http2_expect_body && req.fs.content_length == 0) ||
       downstream_->get_expect_100_continue()) {
     signal_write();

@@ -214,6 +214,35 @@ int ssl_pem_passwd_cb(char *buf, int size, int rwflag, void *user_data) {
 }
 } // namespace
 
+constexpr auto servername_tbl = []() {
+  std::array<uint8_t, 256> tbl{};
+
+  for (auto i = '0'; i <= '9'; ++i) {
+    tbl[static_cast<size_t>(i)] = 1;
+  }
+
+  for (auto i = 'A'; i <= 'Z'; ++i) {
+    tbl[static_cast<size_t>(i)] = 1;
+  }
+
+  for (auto i = 'a'; i <= 'z'; ++i) {
+    tbl[static_cast<size_t>(i)] = 1;
+  }
+
+  tbl['-'] = 1;
+  tbl['.'] = 1;
+  tbl['_'] = 1;
+
+  return tbl;
+}();
+
+namespace {
+constexpr bool check_servername(std::string_view name) {
+  return !std::ranges::any_of(
+    name, [](auto c) { return !servername_tbl[as_unsigned(c)]; });
+}
+} // namespace
+
 namespace {
 std::expected<std::string_view, Error> get_servername(SSL *ssl) {
   auto rawhost = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
@@ -231,10 +260,7 @@ std::expected<std::string_view, Error> get_servername(SSL *ssl) {
   // later exposed as-is to mruby scripts and log, so reject the name
   // containing characters which cannot appear in a host name, such as
   // CR or LF.
-  if (!nghttp2_check_authority(
-        reinterpret_cast<const uint8_t *>(servername.data()),
-        servername.size()) ||
-      util::contains(servername, '@')) {
+  if (!check_servername(servername)) {
     return std::unexpected{Error::INTERNAL};
   }
 

@@ -133,8 +133,9 @@ Http2Upstream::upgrade_upstream(HttpsUpstream *http) {
   pre_upstream_.reset(http);
   auto downstream = http->pop_downstream();
   downstream->reset_upstream(this);
-  downstream->set_stream_id(1);
-  downstream->reset_upstream_rtimer();
+  // The upgraded request has been received completely, and stream 1
+  // is half-closed (remote).  Do not start upstream read timer here
+  // because nothing stops it.
   downstream->set_stream_id(1);
 
   auto ptr = downstream.get();
@@ -781,7 +782,6 @@ uint32_t infer_upstream_rst_stream_error_code(uint32_t downstream_error_code) {
   // NGHTTP2_REFUSED_STREAM is important because it tells upstream
   // client to retry.
   switch (downstream_error_code) {
-  case NGHTTP2_NO_ERROR:
   case NGHTTP2_REFUSED_STREAM:
     return downstream_error_code;
   default:

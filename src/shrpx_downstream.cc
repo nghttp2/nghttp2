@@ -984,6 +984,10 @@ void Downstream::inspect_http2_request() {
   if (req_.method == HTTP_CONNECT) {
     req_.upgrade_request = true;
   }
+
+  auto expect = req_.fs.header(http2::HD_EXPECT);
+  expect_100_continue_ =
+    expect && util::strieq(expect->value, "100-continue"sv);
 }
 
 std::expected<void, Error> Downstream::inspect_http1_request() {

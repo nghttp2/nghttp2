@@ -927,7 +927,21 @@ HttpsUpstream::downstream_read(DownstreamConnection *dconn) {
   }
 
   if (downstream->get_response_state() == DownstreamState::MSG_RESET) {
-    return std::unexpected{Error::INTERNAL};
+    if (downstream->response().http_status >= 200) {
+      // Final response has been started.  We don't know how to
+      // recover from this situation.  Just drop connection.
+      return std::unexpected{Error::INTERNAL};
+    }
+
+    // The request could not be sent to backend, or backend reset the
+    // stream before it sent final response.  We did not send any
+    // final response headers, so we can reply error message.  Delete
+    // downstream connection first while response state is
+    // DownstreamState::MSG_RESET, so that it does not submit
+    // RST_STREAM to the stream which has been closed.
+    downstream->pop_downstream_connection();
+    error_reply(502);
+    goto end;
   }
 
   if (downstream->get_response_state() == DownstreamState::MSG_BAD_HEADER) {

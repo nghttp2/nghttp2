@@ -240,8 +240,10 @@ mrb_value response_return(mrb_state *mrb, mrb_value self) {
   }
 
   // Delete transfer-encoding because we will set content-length.
-  if (auto h = resp.fs.header(http2::HD_TRANSFER_ENCODING); h) {
-    http2::erase_header(h);
+  for (auto &kv : resp.fs.headers()) {
+    if (kv.token == http2::HD_TRANSFER_ENCODING) {
+      http2::erase_header(&kv);
+    }
   }
 
   auto cl = resp.fs.header(http2::HD_CONTENT_LENGTH);
