@@ -133,8 +133,9 @@ Http2Upstream::upgrade_upstream(HttpsUpstream *http) {
   pre_upstream_.reset(http);
   auto downstream = http->pop_downstream();
   downstream->reset_upstream(this);
-  downstream->set_stream_id(1);
-  downstream->reset_upstream_rtimer();
+  // The upgraded request has been received completely, and stream 1
+  // is half-closed (remote).  Do not start upstream read timer here
+  // because nothing stops it.
   downstream->set_stream_id(1);
 
   auto ptr = downstream.get();
