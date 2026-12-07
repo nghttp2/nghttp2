@@ -31,6 +31,7 @@
 #include <unordered_map>
 #include <string>
 #include <vector>
+#include <chrono>
 
 #include <ngtcp2/ngtcp2.h>
 
@@ -82,7 +83,6 @@ struct CloseWait {
 class QUICConnectionHandler {
 public:
   QUICConnectionHandler(Worker *worker);
-  ~QUICConnectionHandler();
   void handle_packet(const UpstreamAddr *faddr, const Address &remote_addr,
                      const Address &local_addr, const ngtcp2_pkt_info &pi,
                      std::span<const uint8_t> data);
@@ -127,14 +127,25 @@ public:
   void add_close_wait(CloseWait *cw);
   void remove_close_wait(const CloseWait *cw);
 
-  void on_stateless_reset_bucket_regen();
+  void update_rate_limit_bucket();
+  bool drain_stateless_reset_bucket();
+  bool drain_connection_close_bucket();
+  bool drain_version_negotiation_bucket();
+  bool drain_retry_bucket();
 
 private:
   Worker *worker_;
   std::unordered_map<ngtcp2_cid, ClientHandler *> connections_;
   std::unordered_map<ngtcp2_cid, CloseWait *> close_waits_;
-  ev_timer stateless_reset_bucket_regen_timer_;
-  size_t stateless_reset_bucket_{SHRPX_QUIC_STATELESS_RESET_BURST};
+  std::chrono::steady_clock::time_point rate_limit_bucket_last_update_;
+  uint64_t stateless_reset_bucket_{SHRPX_QUIC_STATELESS_RESET_BURST};
+  uint64_t stateless_reset_bucket_carry_{};
+  uint64_t connection_close_bucket_{SHRPX_QUIC_CONNECTION_CLOSE_BURST};
+  uint64_t connection_close_bucket_carry_{};
+  uint64_t version_negotiation_bucket_{SHRPX_QUIC_VERSION_NEGOTIATION_BURST};
+  uint64_t version_negotiation_bucket_carry_{};
+  uint64_t retry_bucket_{SHRPX_QUIC_RETRY_BURST};
+  uint64_t retry_bucket_carry_{};
 };
 
 } // namespace shrpx
