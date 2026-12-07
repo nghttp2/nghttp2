@@ -782,7 +782,6 @@ uint32_t infer_upstream_rst_stream_error_code(uint32_t downstream_error_code) {
   // NGHTTP2_REFUSED_STREAM is important because it tells upstream
   // client to retry.
   switch (downstream_error_code) {
-  case NGHTTP2_NO_ERROR:
   case NGHTTP2_REFUSED_STREAM:
     return downstream_error_code;
   default:
