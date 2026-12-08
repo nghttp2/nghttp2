@@ -246,7 +246,8 @@ int nghttp2_bufs_wrap_init2(nghttp2_bufs *bufs, const nghttp2_vec *vec,
     return nghttp2_bufs_wrap_init(bufs, NULL, 0, mem);
   }
 
-  head_chain = nghttp2_mem_malloc(mem, sizeof(nghttp2_buf_chain) * veclen);
+  head_chain =
+    nghttp2_mem_malloc_array(mem, veclen, sizeof(nghttp2_buf_chain));
   if (head_chain == NULL) {
     return NGHTTP2_ERR_NOMEM;
   }
