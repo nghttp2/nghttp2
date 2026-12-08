@@ -40,12 +40,18 @@
         .base = (uint8_t *)(N),                                                \
         .len = nghttp2_strlen_lit((N)),                                        \
         .ref = -1,                                                             \
+        .flags =                                                               \
+          NGHTTP2_HPACK_NAME_FLAG_VALIDATED | NGHTTP2_HPACK_NAME_FLAG_OK,      \
       },                                                                       \
     .value =                                                                   \
       {                                                                        \
         .base = (uint8_t *)(V),                                                \
         .len = nghttp2_strlen_lit((V)),                                        \
         .ref = -1,                                                             \
+        .flags = NGHTTP2_HPACK_VALUE_FLAG_VALIDATED |                          \
+                 NGHTTP2_HPACK_VALUE_FLAG_OK |                                 \
+                 NGHTTP2_HPACK_VALUE_FLAG_SPECIFIC_VALIDATED |                 \
+                 NGHTTP2_HPACK_VALUE_FLAG_SPECIFIC_OK,                         \
       },                                                                       \
     .cnv =                                                                     \
       {                                                                        \
