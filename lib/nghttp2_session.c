@@ -4885,8 +4885,7 @@ int nghttp2_session_on_push_promise_received(nghttp2_session *session,
       session, frame, NGHTTP2_ERR_STREAM_CLOSED, "PUSH_PROMISE: stream closed");
   }
 
-  if ((stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT) &&
-      stream->status_code / 100 == 2) {
+  if (stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT) {
     return session_inflate_handle_invalid_connection(
       session, frame, NGHTTP2_ERR_PROTO,
       "PUSH_PROMISE: not allowed in CONNECT stream");

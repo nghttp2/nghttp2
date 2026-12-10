@@ -400,6 +400,12 @@ static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv) {
     if (stream->status_code == -1 || stream->status_code == 101) {
       return NGHTTP2_ERR_HTTP_HEADER;
     }
+    /* RFC 9110, Section 9.3.6: a server MUST NOT send a 1xx
+       (Informational) response to a CONNECT request. */
+    if (stream->status_code / 100 == 1 &&
+        (stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT)) {
+      return NGHTTP2_ERR_HTTP_HEADER;
+    }
     break;
   }
   case NGHTTP2_TOKEN_CONTENT_LENGTH: {
