@@ -5154,6 +5154,12 @@ int nghttp2_session_on_priority_update_received(nghttp2_session *session,
                                              "PRIORITY_UPDATE: stream_id == 0");
   }
 
+  if (priority_update->stream_id == 0) {
+    return session_handle_invalid_connection(
+      session, frame, NGHTTP2_ERR_PROTO,
+      "PRIORITY_UPDATE: prioritized stream_id == 0");
+  }
+
   if (nghttp2_session_is_my_stream_id(session, priority_update->stream_id)) {
     if (session_detect_idle_stream(session, priority_update->stream_id)) {
       return session_handle_invalid_connection(

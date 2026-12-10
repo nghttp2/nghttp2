@@ -163,7 +163,9 @@ void test_nghttp2_http_parse_priority(void) {
 
     rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
 
-    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
   }
 
   {
@@ -225,7 +227,9 @@ void test_nghttp2_http_parse_priority(void) {
 
     rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
 
-    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
   }
 
   {
@@ -237,7 +241,9 @@ void test_nghttp2_http_parse_priority(void) {
 
     rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
 
-    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
   }
 
   {
@@ -266,6 +272,180 @@ void test_nghttp2_http_parse_priority(void) {
 
     assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
   }
+
+  /* Unexpected type for i is ignored; valid u is preserved. */
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=1, i=42";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  /* Out-of-range u is ignored; valid i is preserved. */
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=99, i";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(1, ==, pri.inc);
+  }
+
+  /* Unexpected types (decimal, inner list, string) are ignored. */
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=1.5, i";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=(1 2), i";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "i=(?1), u=2";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)2, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=\"1\", i=\"true\"";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  /* Duplicate keys: last member wins per RFC 8941 section 4.2.2; if the last
+     instance is out of range or has an unexpected type, it is ignored. */
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=1, u=99";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=99, u=1";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "i, i=42";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "i=42, i";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(0, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(1, ==, pri.inc);
+  }
+
+  /* Dictionary syntax error still fails and leaves dest untouched. */
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=1, u=(1 2";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
+
+  {
+    nghttp2_extpri pri = {
+      .urgency = (uint32_t)-1,
+      .inc = -1,
+    };
+    static const uint8_t v[] = "u=1, i=42, ";
+
+    rv = nghttp2_http_parse_priority(&pri, v, nghttp2_strlen_lit(v));
+
+    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+    assert_uint32((uint32_t)-1, ==, pri.urgency);
+    assert_int(-1, ==, pri.inc);
+  }
 }
 
 void test_nghttp2_http_on_header(void) {
@@ -286,6 +466,31 @@ void test_nghttp2_http_on_header(void) {
                              &(nghttp2_hd_nv){
                                .name = &(nghttp2_rcbuf)MAKE_RCBUF("priority"),
                                .value = &(nghttp2_rcbuf)MAKE_RCBUF("u=1"),
+                               .token = NGHTTP2_TOKEN_PRIORITY,
+                             },
+                             /* trailer = */ 0);
+
+    assert_int(0, ==, rv);
+    assert_uint8(nghttp2_extpri_to_uint8(&(nghttp2_extpri){
+                   .urgency = 1,
+                 }),
+                 ==, stream->http_extpri);
+    assert_true(stream->http_flags & NGHTTP2_HTTP_FLAG_PRIORITY);
+    assert_false(stream->http_flags & NGHTTP2_HTTP_FLAG_BAD_PRIORITY);
+
+    nghttp2_session_del(session);
+  }
+
+  /* Invalid priority parameter is ignored; valid parameter is preserved. */
+  {
+    nghttp2_session_server_new(&session, &callbacks, NULL);
+    stream = open_recv_stream(session, 1);
+
+    rv =
+      nghttp2_http_on_header(session, stream, &frame,
+                             &(nghttp2_hd_nv){
+                               .name = &(nghttp2_rcbuf)MAKE_RCBUF("priority"),
+                               .value = &(nghttp2_rcbuf)MAKE_RCBUF("u=1, i=42"),
                                .token = NGHTTP2_TOKEN_PRIORITY,
                              },
                              /* trailer = */ 0);
