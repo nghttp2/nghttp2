@@ -34,6 +34,7 @@ APIDOCS= \
 	nghttp2_check_method.rst \
 	nghttp2_check_path.rst \
 	nghttp2_extpri_parse_priority.rst \
+	nghttp2_extpri_parse_priority2.rst \
 	nghttp2_hd_deflate_bound.rst \
 	nghttp2_hd_deflate_change_table_size.rst \
 	nghttp2_hd_deflate_del.rst \

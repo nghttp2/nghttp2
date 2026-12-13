@@ -2933,12 +2933,13 @@ int main(int argc, char **argv) {
         break;
       case 17: {
         // extpri option
-        nghttp2_extpri pri{
+        static constexpr auto defpri = nghttp2_extpri{
           .urgency = NGHTTP2_EXTPRI_DEFAULT_URGENCY,
         };
+        auto pri = defpri;
 
-        if (nghttp2_extpri_parse_priority(
-              &pri, reinterpret_cast<const uint8_t *>(optarg),
+        if (nghttp2_extpri_parse_priority2(
+              &pri, &defpri, reinterpret_cast<const uint8_t *>(optarg),
               strlen(optarg)) != 0) {
           std::println(stderr, "--extpri: Bad option value: {}", optarg);
           exit(EXIT_FAILURE);

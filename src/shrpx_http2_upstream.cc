@@ -1792,18 +1792,32 @@ Http2Upstream::on_downstream_header_complete(Downstream *downstream) {
                    nva.size());
   }
 
-  auto priority = resp.fs.header(http2::HD_PRIORITY);
-  if (priority) {
-    nghttp2_extpri extpri;
+  if (nghttp2_extpri client_pri;
+      nghttp2_session_get_extpri_stream_priority(
+        session_, &client_pri,
+        static_cast<int32_t>(downstream->get_stream_id())) == 0) {
+    auto pri = client_pri;
+    auto pri_ok = false;
 
-    if (nghttp2_session_get_extpri_stream_priority(
-          session_, &extpri,
-          static_cast<int32_t>(downstream->get_stream_id())) == 0 &&
-        nghttp2_extpri_parse_priority(
-          &extpri, reinterpret_cast<const uint8_t *>(priority->value.data()),
-          priority->value.size()) == 0) {
+    for (const auto &kv : resp.fs.headers()) {
+      if (kv.token != http2::HD_PRIORITY) {
+        continue;
+      }
+
+      if (nghttp2_extpri_parse_priority2(
+            &pri, &client_pri,
+            reinterpret_cast<const uint8_t *>(kv.value.data()),
+            kv.value.size()) != 0) {
+        pri_ok = false;
+        break;
+      }
+
+      pri_ok = true;
+    }
+
+    if (pri_ok) {
       rv = nghttp2_session_change_extpri_stream_priority(
-        session_, static_cast<int32_t>(downstream->get_stream_id()), &extpri,
+        session_, static_cast<int32_t>(downstream->get_stream_id()), &pri,
         /* ignore_client_signal = */ 1);
       if (rv != 0) {
         Log{ERROR, this} << "nghttp2_session_change_extpri_stream_priority: "
