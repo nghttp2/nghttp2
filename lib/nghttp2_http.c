@@ -31,7 +31,6 @@
 #include "nghttp2_hd.h"
 #include "nghttp2_helper.h"
 #include "nghttp2_extpri.h"
-#include "sfparse.h"
 
 /*
  * memieq returns nonzero if the data pointed by |a| of length |n|
@@ -687,53 +686,11 @@ void nghttp2_http_record_request_method(nghttp2_stream *stream,
   }
 }
 
+static const nghttp2_extpri default_pri = {
+  .urgency = NGHTTP2_EXTPRI_DEFAULT_URGENCY,
+};
+
 int nghttp2_http_parse_priority(nghttp2_extpri *dest, const uint8_t *value,
                                 size_t valuelen) {
-  nghttp2_extpri pri = *dest;
-  sfparse_parser sfp;
-  sfparse_vec key;
-  sfparse_value val;
-  int rv;
-
-  sfparse_parser_init(&sfp, value, valuelen);
-
-  for (;;) {
-    rv = sfparse_parser_dict(&sfp, &key, &val);
-    if (rv != 0) {
-      if (rv == SFPARSE_ERR_EOF) {
-        break;
-      }
-
-      return NGHTTP2_ERR_INVALID_ARGUMENT;
-    }
-
-    if (key.len != 1) {
-      continue;
-    }
-
-    switch (key.base[0]) {
-    case 'i':
-      if (val.type != SFPARSE_TYPE_BOOLEAN) {
-        return NGHTTP2_ERR_INVALID_ARGUMENT;
-      }
-
-      pri.inc = val.boolean;
-
-      break;
-    case 'u':
-      if (val.type != SFPARSE_TYPE_INTEGER ||
-          val.integer < NGHTTP2_EXTPRI_URGENCY_HIGH ||
-          NGHTTP2_EXTPRI_URGENCY_LOW < val.integer) {
-        return NGHTTP2_ERR_INVALID_ARGUMENT;
-      }
-
-      pri.urgency = (uint32_t)val.integer;
-
-      break;
-    }
-  }
-
-  *dest = pri;
-
-  return 0;
+  return nghttp2_extpri_parse_priority2(dest, &default_pri, value, valuelen);
 }
