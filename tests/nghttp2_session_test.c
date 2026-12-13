@@ -106,6 +106,7 @@ static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_submit_settings),
   munit_void_test(test_nghttp2_submit_settings_update_local_window_size),
   munit_void_test(test_nghttp2_submit_settings_multiple_times),
+  munit_void_test(test_nghttp2_submit_settings_server_enable_push),
   munit_void_test(test_nghttp2_submit_push_promise),
   munit_void_test(test_nghttp2_submit_window_update),
   munit_void_test(test_nghttp2_submit_window_update_local_window_size),
@@ -7559,6 +7560,51 @@ void test_nghttp2_submit_settings_multiple_times(void) {
 
   assert_null(session->inflight_settings_head);
   assert_uint32(99, ==, session->local_settings.max_concurrent_streams);
+
+  nghttp2_session_del(session);
+}
+
+void test_nghttp2_submit_settings_server_enable_push(void) {
+  nghttp2_session *session;
+  static const nghttp2_session_callbacks callbacks = {
+    .send_callback2 = null_send_callback,
+  };
+  nghttp2_settings_entry iv;
+
+  iv = (nghttp2_settings_entry){
+    .settings_id = NGHTTP2_SETTINGS_ENABLE_PUSH,
+    .value = 1,
+  };
+
+  /* A server MUST NOT send SETTINGS_ENABLE_PUSH with the value 1
+     (RFC 9113 Section 6.5.2). */
+  assert_int(0, ==, nghttp2_session_server_new(&session, &callbacks, NULL));
+
+  assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==,
+             nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv, 1));
+
+  /* The rejected submission must not change local settings. */
+  assert_uint8(1, ==, session->pending_enable_push);
+
+  nghttp2_session_del(session);
+
+  /* A server may still send SETTINGS_ENABLE_PUSH with the value 0. */
+  assert_int(0, ==, nghttp2_session_server_new(&session, &callbacks, NULL));
+
+  iv.value = 0;
+
+  assert_int(0, ==, nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv, 1));
+
+  nghttp2_session_del(session);
+
+  /* A client may still send SETTINGS_ENABLE_PUSH with the value 1. */
+  assert_int(0, ==, nghttp2_session_client_new(&session, &callbacks, NULL));
+
+  iv.value = 1;
+
+  assert_int(0, ==, nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv, 1));
+
+  assert_uint8(1, ==, session->pending_enable_push);
 
   nghttp2_session_del(session);
 }

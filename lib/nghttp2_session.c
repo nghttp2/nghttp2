@@ -7735,6 +7735,17 @@ int nghttp2_session_add_settings(nghttp2_session *session, uint8_t flags,
     }
   }
 
+  /* A server MUST NOT send SETTINGS_ENABLE_PUSH with the value 1
+     (RFC 9113 Section 6.5.2). */
+  if (session->server) {
+    for (i = 0; i < niv; ++i) {
+      if (iv[i].settings_id == NGHTTP2_SETTINGS_ENABLE_PUSH &&
+          iv[i].value != 0) {
+        return NGHTTP2_ERR_INVALID_ARGUMENT;
+      }
+    }
+  }
+
   item = nghttp2_mem_malloc(mem, sizeof(nghttp2_outbound_item));
   if (item == NULL) {
     return NGHTTP2_ERR_NOMEM;
