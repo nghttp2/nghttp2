@@ -21,7 +21,7 @@ jobs:
   build-cache:
     strategy:
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, xcode-27]
 
     runs-on: ${{ matrix.os }}
 
@@ -252,12 +252,12 @@ jobs:
           buildtool: cmake
           http3: no-http3
           openssl: wolfssl
-        - os: macos-26
+        - os: xcode-27
           compiler: clang
           buildtool: autotools
           http3: http3
           openssl: awslc
-        - os: macos-26
+        - os: xcode-27
           compiler: clang
           buildtool: autotools
           http3: http3
