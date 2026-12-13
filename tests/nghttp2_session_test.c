@@ -14046,6 +14046,7 @@ void test_nghttp2_http_trailer_headers(void) {
   nghttp2_session *session;
   static const nghttp2_session_callbacks callbacks = {
     .send_callback2 = null_send_callback,
+    .on_header_callback = on_header_callback,
   };
   nghttp2_hd_deflater deflater;
   nghttp2_mem *mem;
@@ -14058,13 +14059,17 @@ void test_nghttp2_http_trailer_headers(void) {
   static const nghttp2_nv trailer_reqnv[] = {
     MAKE_NV("foo", "bar"),
   };
+  static const nghttp2_nv host_trnv[] = {
+    MAKE_NV("host", "localhost"),
+  };
   nghttp2_outbound_item *item;
   int32_t stream_id;
+  my_user_data ud = {0};
 
   mem = nghttp2_mem_default();
   frame_pack_bufs_init(&bufs);
 
-  nghttp2_session_server_new(&session, &callbacks, NULL);
+  nghttp2_session_server_new(&session, &callbacks, &ud);
 
   nghttp2_hd_deflate_init(&deflater, mem);
 
@@ -14097,7 +14102,7 @@ void test_nghttp2_http_trailer_headers(void) {
   nghttp2_session_del(session);
 
   /* trailer header without END_STREAM is illegal */
-  nghttp2_session_server_new(&session, &callbacks, NULL);
+  nghttp2_session_server_new(&session, &callbacks, &ud);
   nghttp2_hd_deflate_init(&deflater, mem);
 
   rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS, reqnv,
@@ -14131,7 +14136,7 @@ void test_nghttp2_http_trailer_headers(void) {
   nghttp2_session_del(session);
 
   /* trailer header including pseudo header field is illegal */
-  nghttp2_session_server_new(&session, &callbacks, NULL);
+  nghttp2_session_server_new(&session, &callbacks, &ud);
   nghttp2_hd_deflate_init(&deflater, mem);
 
   rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS, reqnv,
@@ -14168,7 +14173,7 @@ void test_nghttp2_http_trailer_headers(void) {
   nghttp2_session_del(session);
 
   /* client: trailer in CONNECT stream */
-  nghttp2_session_client_new(&session, &callbacks, NULL);
+  nghttp2_session_client_new(&session, &callbacks, &ud);
   nghttp2_hd_deflate_init(&deflater, mem);
 
   stream_id = nghttp2_submit_request2(session, NULL, connect_reqnv,
@@ -14214,7 +14219,7 @@ void test_nghttp2_http_trailer_headers(void) {
 
   /* client: trailer in CONNECT stream after getting non-2xx
      response. */
-  nghttp2_session_client_new(&session, &callbacks, NULL);
+  nghttp2_session_client_new(&session, &callbacks, &ud);
   nghttp2_hd_deflate_init(&deflater, mem);
 
   stream_id = nghttp2_submit_request2(session, NULL, connect_reqnv,
@@ -14258,7 +14263,7 @@ void test_nghttp2_http_trailer_headers(void) {
   nghttp2_session_del(session);
 
   /* server: trailer in CONNECT stream */
-  nghttp2_session_server_new(&session, &callbacks, NULL);
+  nghttp2_session_server_new(&session, &callbacks, &ud);
   nghttp2_hd_deflate_init(&deflater, mem);
 
   rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS,
@@ -14287,6 +14292,41 @@ void test_nghttp2_http_trailer_headers(void) {
   assert_not_null(item);
   assert_uint8(NGHTTP2_RST_STREAM, ==, item->frame.hd.type);
   assert_int(0, ==, nghttp2_session_send(session));
+
+  nghttp2_bufs_reset(&bufs);
+  nghttp2_hd_deflate_free(&deflater);
+  nghttp2_session_del(session);
+
+  /* server: host in trailer */
+  nghttp2_session_server_new(&session, &callbacks, &ud);
+  nghttp2_hd_deflate_init(&deflater, mem);
+
+  rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS, reqnv,
+                    ARRLEN(reqnv), mem);
+  assert_ptrdiff(0, ==, rv);
+
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_buf_len(&bufs.head->buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(&bufs.head->buf), ==, rv);
+
+  nghttp2_bufs_reset(&bufs);
+
+  rv = pack_headers(&bufs, &deflater, 1,
+                    NGHTTP2_FLAG_END_HEADERS | NGHTTP2_FLAG_END_STREAM,
+                    host_trnv, ARRLEN(host_trnv), mem);
+  assert_ptrdiff(0, ==, rv);
+
+  ud = (my_user_data){0};
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_buf_len(&bufs.head->buf));
+
+  assert_ptrdiff((nghttp2_ssize)nghttp2_buf_len(&bufs.head->buf), ==, rv);
+  assert_int(0, ==, ud.header_cb_called);
+
+  item = nghttp2_session_get_next_ob_item(session);
+
+  assert_null(item);
 
   nghttp2_bufs_reset(&bufs);
   nghttp2_hd_deflate_free(&deflater);
