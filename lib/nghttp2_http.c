@@ -324,7 +324,7 @@ static int http_request_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv,
     }
     break;
   case NGHTTP2_TOKEN_HOST:
-    if (!check_authority_value(nv->value)) {
+    if (trailer || !check_authority_value(nv->value)) {
       return NGHTTP2_ERR_IGN_HTTP_HEADER;
     }
     if (!check_pseudo_header(stream, nv, NGHTTP2_HTTP_FLAG_HOST)) {
