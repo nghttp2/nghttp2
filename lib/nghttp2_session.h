@@ -222,6 +222,10 @@ struct nghttp2_session {
        emptied. */
     uint64_t max_cycle;
   } sched[NGHTTP2_EXTPRI_URGENCY_LEVELS];
+  /* Priority queue of idle streams ordered by stream ID.  Idle streams
+     reuse stream->pq_entry while !stream->queued (queued tracks DATA
+     scheduler membership only). */
+  nghttp2_pq idle_streams;
   nghttp2_active_outbound_item aob;
   nghttp2_inbound_frame iframe;
   nghttp2_hd_deflater hd_deflater;

@@ -439,6 +439,15 @@ static int stream_less(const void *lhsx, const void *rhsx) {
   return rhs->cycle - lhs->cycle <= NGHTTP2_STREAM_MAX_CYCLE_GAP;
 }
 
+static int idle_stream_less(const void *lhsx, const void *rhsx) {
+  const nghttp2_stream *lhs, *rhs;
+
+  lhs = nghttp2_struct_of(lhsx, nghttp2_stream, pq_entry);
+  rhs = nghttp2_struct_of(rhsx, nghttp2_stream, pq_entry);
+
+  return lhs->stream_id < rhs->stream_id;
+}
+
 int nghttp2_enable_strict_preface = 1;
 
 static int session_new(nghttp2_session **session_ptr,
@@ -660,6 +669,8 @@ static int session_new(nghttp2_session **session_ptr,
     nghttp2_pq_init(&(*session_ptr)->sched[i].ob_data, stream_less, mem);
   }
 
+  nghttp2_pq_init(&(*session_ptr)->idle_streams, idle_stream_less, mem);
+
   return 0;
 
 fail_aob_framebuf:
@@ -826,6 +837,8 @@ void nghttp2_session_del(nghttp2_session *session) {
   for (i = 0; i < NGHTTP2_EXTPRI_URGENCY_LEVELS; ++i) {
     nghttp2_pq_free(&session->sched[i].ob_data);
   }
+
+  nghttp2_pq_free(&session->idle_streams);
 
   /* Have to free streams first, so that we can check
      stream->item->queued */
@@ -1277,6 +1290,7 @@ nghttp2_stream *nghttp2_session_open_stream(nghttp2_session *session,
     assert(stream->state == NGHTTP2_STREAM_IDLE);
     assert(initial_state != NGHTTP2_STREAM_IDLE);
 
+    nghttp2_pq_remove(&session->idle_streams, &stream->pq_entry);
     --session->num_idle_streams;
   } else {
     stream = nghttp2_mem_malloc(mem, sizeof(nghttp2_stream));
@@ -1308,6 +1322,16 @@ nghttp2_stream *nghttp2_session_open_stream(nghttp2_session *session,
       nghttp2_stream_free(stream);
       nghttp2_mem_free(mem, stream);
       return NULL;
+    }
+
+    if (initial_state == NGHTTP2_STREAM_IDLE) {
+      rv = nghttp2_pq_push(&session->idle_streams, &stream->pq_entry);
+      if (rv != 0) {
+        nghttp2_map_remove(&session->streams, (nghttp2_map_key_type)stream_id);
+        nghttp2_stream_free(stream);
+        nghttp2_mem_free(mem, stream);
+        return NULL;
+      }
     }
   } else {
     stream->flags = flags;
@@ -1431,6 +1455,30 @@ void nghttp2_session_destroy_stream(nghttp2_session *session,
                      (nghttp2_map_key_type)stream->stream_id);
   nghttp2_stream_free(stream);
   nghttp2_mem_free(mem, stream);
+}
+
+/*
+ * Closes and destroys all pre-created idle streams whose stream ID is
+ * less than or equal to |max_stream_id|.
+ */
+static void session_close_idle_streams(nghttp2_session *session,
+                                       int32_t max_stream_id) {
+  nghttp2_stream *stream;
+
+  while (!nghttp2_pq_empty(&session->idle_streams)) {
+    stream = nghttp2_struct_of(nghttp2_pq_top(&session->idle_streams),
+                               nghttp2_stream, pq_entry);
+    if (stream->stream_id > max_stream_id) {
+      break;
+    }
+
+    assert(stream->state == NGHTTP2_STREAM_IDLE);
+    assert(!stream->queued);
+
+    nghttp2_pq_pop(&session->idle_streams);
+    --session->num_idle_streams;
+    nghttp2_session_destroy_stream(session, stream);
+  }
 }
 
 /*
@@ -4103,8 +4151,10 @@ int nghttp2_session_on_request_headers_received(nghttp2_session *session,
     return NGHTTP2_ERR_IGN_HEADER_BLOCK;
   }
   session->last_recv_stream_id = frame->hd.stream_id;
+  session_close_idle_streams(session, frame->hd.stream_id - 1);
 
   if (session_is_incoming_concurrent_streams_max(session)) {
+    session_close_idle_streams(session, frame->hd.stream_id);
     return session_inflate_handle_invalid_connection(
       session, frame, NGHTTP2_ERR_PROTO,
       "request HEADERS: max concurrent streams exceeded");
@@ -4112,15 +4162,18 @@ int nghttp2_session_on_request_headers_received(nghttp2_session *session,
 
   if (!session_allow_incoming_new_stream(session)) {
     /* We just ignore stream after GOAWAY was sent */
+    session_close_idle_streams(session, frame->hd.stream_id);
     return NGHTTP2_ERR_IGN_HEADER_BLOCK;
   }
 
   if (frame->headers.pri_spec.stream_id == frame->hd.stream_id) {
+    session_close_idle_streams(session, frame->hd.stream_id);
     return session_inflate_handle_invalid_connection(
       session, frame, NGHTTP2_ERR_PROTO, "request HEADERS: depend on itself");
   }
 
   if (session_is_incoming_concurrent_streams_pending_max(session)) {
+    session_close_idle_streams(session, frame->hd.stream_id);
     /* RST_STREAM is queued for each refused stream.  Count it as a
        glitch so that remote endpoint cannot grow the outbound queue
        without bound. */

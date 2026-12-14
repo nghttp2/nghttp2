@@ -64,6 +64,7 @@ static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_session_recv_altsvc),
   munit_void_test(test_nghttp2_session_recv_origin),
   munit_void_test(test_nghttp2_session_recv_priority_update),
+  munit_void_test(test_nghttp2_session_recv_priority_update_implicit_close),
   munit_void_test(test_nghttp2_session_continue),
   munit_void_test(test_nghttp2_session_add_frame),
   munit_void_test(test_nghttp2_session_on_request_headers_received),
@@ -4249,6 +4250,190 @@ void test_nghttp2_session_recv_priority_update(void) {
 
   nghttp2_session_del(session);
   nghttp2_option_del(option);
+  nghttp2_bufs_free(&bufs);
+}
+
+
+void test_nghttp2_session_recv_priority_update_implicit_close(void) {
+  nghttp2_session *session;
+  static const nghttp2_session_callbacks callbacks = {
+    .on_frame_recv_callback = on_frame_recv_callback,
+  };
+  my_user_data ud;
+  nghttp2_option *option;
+  nghttp2_frame frame;
+  nghttp2_ext_priority_update priority_update;
+  nghttp2_bufs bufs;
+  nghttp2_hd_deflater deflater;
+  nghttp2_nv *nva;
+  nghttp2_stream *stream;
+  nghttp2_mem *mem;
+  nghttp2_ssize rv;
+  static const char field_value[] = "u=1, i";
+  static const nghttp2_nv reqnv[] = {
+    MAKE_NV(":method", "GET"),
+    MAKE_NV(":scheme", "https"),
+    MAKE_NV(":authority", "example.org"),
+    MAKE_NV(":path", "/"),
+  };
+  size_t i;
+
+  mem = nghttp2_mem_default();
+  frame_pack_bufs_init(&bufs);
+  nghttp2_hd_deflate_init(&deflater, mem);
+
+  nghttp2_option_new(&option);
+  nghttp2_option_set_builtin_recv_extension_type(option,
+                                                 NGHTTP2_PRIORITY_UPDATE);
+
+  /* Opening a higher-numbered stream implicitly closes lower-numbered
+     pre-created idle streams while keeping equal and higher ones intact. */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+  session->pending_no_rfc7540_priorities = 1;
+  session->local_settings.max_concurrent_streams = 4;
+
+  frame.ext.payload = &priority_update;
+
+  /* Pre-create idle streams 1, 3, 5, and 7 out of order. */
+  {
+    static const int32_t ids[] = {5, 1, 7, 3};
+    for (i = 0; i < ARRLEN(ids); ++i) {
+      nghttp2_frame_priority_update_init(&frame.ext, ids[i],
+                                         (uint8_t *)field_value,
+                                         nghttp2_strlen_lit(field_value));
+      nghttp2_frame_pack_priority_update(&bufs, &frame.ext);
+      rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                     nghttp2_bufs_len(&bufs));
+      assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+      nghttp2_bufs_reset(&bufs);
+    }
+  }
+
+  assert_size(4, ==, session->num_idle_streams);
+  assert_size(4, ==, nghttp2_pq_size(&session->idle_streams));
+
+  /* Open stream 5: streams 1 and 3 must be implicitly closed and freed;
+     stream 5 transitions from idle to opening with its priority preserved;
+     stream 7 remains idle. */
+  nghttp2_nv_array_copy(&nva, reqnv, ARRLEN(reqnv), mem);
+  nghttp2_frame_headers_init(&frame.headers,
+                             NGHTTP2_FLAG_END_HEADERS | NGHTTP2_FLAG_END_STREAM,
+                             5, NGHTTP2_HCAT_HEADERS, NULL, nva,
+                             ARRLEN(reqnv));
+  assert_int(0, ==,
+             nghttp2_frame_pack_headers(&bufs, &frame.headers, &deflater));
+  nghttp2_frame_headers_free(&frame.headers, mem);
+
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  nghttp2_bufs_reset(&bufs);
+
+  assert_null(nghttp2_session_get_stream_raw(session, 1));
+  assert_null(nghttp2_session_get_stream_raw(session, 3));
+  stream = nghttp2_session_get_stream(session, 5);
+  assert_not_null(stream);
+  assert_uint8(1 | NGHTTP2_EXTPRI_INC_MASK, ==, stream->extpri);
+  assert_not_null(nghttp2_session_get_stream_raw(session, 7));
+  assert_size(1, ==, session->num_idle_streams);
+  assert_size(1, ==, nghttp2_pq_size(&session->idle_streams));
+
+  nghttp2_session_del(session);
+  nghttp2_hd_deflate_free(&deflater);
+  nghttp2_hd_deflate_init(&deflater, mem);
+
+  /* Repeatedly skipping pre-created idle streams must not accumulate
+     num_idle_streams or trigger GOAWAY(PROTOCOL_ERROR). */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+  session->pending_no_rfc7540_priorities = 1;
+  session->local_settings.max_concurrent_streams = 4;
+
+  frame.ext.payload = &priority_update;
+
+  for (i = 0; i < 10; ++i) {
+    int32_t idle_id = (int32_t)(4 * i + 1);
+    int32_t req_id = (int32_t)(4 * i + 3);
+
+    frame.ext.payload = &priority_update;
+    nghttp2_frame_priority_update_init(&frame.ext, idle_id,
+                                       (uint8_t *)field_value,
+                                       nghttp2_strlen_lit(field_value));
+    nghttp2_frame_pack_priority_update(&bufs, &frame.ext);
+    ud.frame_recv_cb_called = 0;
+    rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                   nghttp2_bufs_len(&bufs));
+    assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+    assert_int(1, ==, ud.frame_recv_cb_called);
+    nghttp2_bufs_reset(&bufs);
+
+    nghttp2_nv_array_copy(&nva, reqnv, ARRLEN(reqnv), mem);
+    nghttp2_frame_headers_init(
+      &frame.headers, NGHTTP2_FLAG_END_HEADERS | NGHTTP2_FLAG_END_STREAM,
+      req_id, NGHTTP2_HCAT_HEADERS, NULL, nva, ARRLEN(reqnv));
+    assert_int(0, ==,
+               nghttp2_frame_pack_headers(&bufs, &frame.headers, &deflater));
+    nghttp2_frame_headers_free(&frame.headers, mem);
+
+    rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                   nghttp2_bufs_len(&bufs));
+    assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+    nghttp2_bufs_reset(&bufs);
+
+    assert_null(nghttp2_session_get_stream_raw(session, idle_id));
+    assert_size(0, ==, session->num_idle_streams);
+    assert_size(0, ==, nghttp2_pq_size(&session->idle_streams));
+
+    assert_int(0, ==,
+               nghttp2_session_close_stream(session, req_id, NGHTTP2_NO_ERROR));
+  }
+
+  assert_null(nghttp2_session_get_next_ob_item(session));
+
+  nghttp2_session_del(session);
+  nghttp2_hd_deflate_free(&deflater);
+  nghttp2_hd_deflate_init(&deflater, mem);
+
+  /* Rejected HEADERS on a pre-created idle stream also cleans up the
+     matching idle placeholder. */
+  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
+  session->pending_no_rfc7540_priorities = 1;
+  session->local_settings.max_concurrent_streams = 2;
+  session->pending_local_max_concurrent_stream = 2;
+
+  frame.ext.payload = &priority_update;
+  nghttp2_frame_priority_update_init(&frame.ext, 3, (uint8_t *)field_value,
+                                     nghttp2_strlen_lit(field_value));
+  nghttp2_frame_pack_priority_update(&bufs, &frame.ext);
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  assert_not_null(nghttp2_session_get_stream_raw(session, 3));
+  assert_size(1, ==, session->num_idle_streams);
+  assert_size(1, ==, nghttp2_pq_size(&session->idle_streams));
+  nghttp2_bufs_reset(&bufs);
+
+  /* Reject stream 3 via max_concurrent_streams == 0 on HEADERS. */
+  session->local_settings.max_concurrent_streams = 0;
+  nghttp2_nv_array_copy(&nva, reqnv, ARRLEN(reqnv), mem);
+  nghttp2_frame_headers_init(&frame.headers,
+                             NGHTTP2_FLAG_END_HEADERS | NGHTTP2_FLAG_END_STREAM,
+                             3, NGHTTP2_HCAT_HEADERS, NULL, nva,
+                             ARRLEN(reqnv));
+  assert_int(0, ==,
+             nghttp2_frame_pack_headers(&bufs, &frame.headers, &deflater));
+  nghttp2_frame_headers_free(&frame.headers, mem);
+  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
+                                 nghttp2_bufs_len(&bufs));
+  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
+  nghttp2_bufs_reset(&bufs);
+
+  assert_null(nghttp2_session_get_stream_raw(session, 3));
+  assert_size(0, ==, session->num_idle_streams);
+  assert_size(0, ==, nghttp2_pq_size(&session->idle_streams));
+
+  nghttp2_session_del(session);
+  nghttp2_option_del(option);
+  nghttp2_hd_deflate_free(&deflater);
   nghttp2_bufs_free(&bufs);
 }
 
