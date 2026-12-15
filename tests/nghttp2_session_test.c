@@ -5515,14 +5515,16 @@ void test_nghttp2_session_on_push_promise_received(void) {
 
   user_data = (my_user_data){0};
 
-  assert_int(0, ==, nghttp2_session_on_push_promise_received(session, &frame));
-  assert_int(1, ==, user_data.begin_headers_cb_called);
-  assert_size(1, ==, session->num_incoming_reserved_streams);
-  assert_not_null(nghttp2_session_get_stream(session, 2));
+  assert_int(NGHTTP2_ERR_IGN_HEADER_BLOCK, ==,
+             nghttp2_session_on_push_promise_received(session, &frame));
+  assert_int(0, ==, user_data.begin_headers_cb_called);
+  assert_size(0, ==, session->num_incoming_reserved_streams);
+  assert_null(nghttp2_session_get_stream(session, 2));
 
   item = nghttp2_session_get_next_ob_item(session);
 
-  assert_null(item);
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
 
   nghttp2_frame_push_promise_free(&frame.push_promise, mem);
   nghttp2_session_del(session);
@@ -13163,6 +13165,12 @@ void test_nghttp2_http_mandatory_headers(void) {
   static const nghttp2_nv status101_resnv[] = {
     MAKE_NV(":status", "101"),
   };
+  static const nghttp2_nv status100_resnv[] = {
+    MAKE_NV(":status", "100"),
+  };
+  static const nghttp2_nv status103_resnv[] = {
+    MAKE_NV(":status", "103"),
+  };
   static const nghttp2_nv unexpectedhost_resnv[] = {
     MAKE_NV(":status", "200"),
     MAKE_NV("host", "/localhost"),
@@ -13338,6 +13346,18 @@ void test_nghttp2_http_mandatory_headers(void) {
      for HTTP Upgrade which HTTP/2 removes. */
   check_nghttp2_http_recv_headers_fail(
     opts, NGHTTP2_STREAM_OPENING, status101_resnv, ARRLEN(status101_resnv));
+
+  /* Informational responses are not allowed on a CONNECT request. */
+  check_nghttp2_http_recv_headers_fail(
+    (check_http_opts){
+      .connect_method = 1,
+    },
+    NGHTTP2_STREAM_OPENING, status100_resnv, ARRLEN(status100_resnv));
+  check_nghttp2_http_recv_headers_fail(
+    (check_http_opts){
+      .connect_method = 1,
+    },
+    NGHTTP2_STREAM_OPENING, status103_resnv, ARRLEN(status103_resnv));
 
   /* Specific characters check for host field in response header
      should not be done as its use is undefined. */
