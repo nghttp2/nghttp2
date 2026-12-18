@@ -291,6 +291,7 @@ int nghttp2_submit_window_update(nghttp2_session *session, uint8_t flags,
   int rv;
   nghttp2_stream *stream = 0;
   int increase;
+  int32_t recv_size;
   (void)flags;
 
   if (window_size_increment == 0) {
@@ -300,6 +301,8 @@ int nghttp2_submit_window_update(nghttp2_session *session, uint8_t flags,
   increase = window_size_increment > 0;
 
   if (stream_id == 0) {
+    recv_size = session->recv_window_size;
+
     rv = nghttp2_adjust_local_window_size(
       &session->local_window_size, &session->recv_window_size,
       &session->recv_reduction, &window_size_increment);
@@ -312,6 +315,8 @@ int nghttp2_submit_window_update(nghttp2_session *session, uint8_t flags,
       return 0;
     }
 
+    recv_size = stream->recv_window_size;
+
     rv = nghttp2_adjust_local_window_size(
       &stream->local_window_size, &stream->recv_window_size,
       &stream->recv_reduction, &window_size_increment);
@@ -321,12 +326,22 @@ int nghttp2_submit_window_update(nghttp2_session *session, uint8_t flags,
   }
 
   if (window_size_increment > 0) {
+    /* Only the received bytes which this WINDOW_UPDATE returns to the
+       remote peer are deducted from consumed_size.  The rest of the
+       increment enlarges the local window, and must not be deducted.
+       consumed_size may include the bytes which paid for the earlier
+       window size reduction.  That reduction has just been moved back
+       to recv_window_size, and those consumed bytes are needed to
+       return it to the remote peer. */
+    recv_size =
+      nghttp2_min_int32(nghttp2_max_int32(0, recv_size), window_size_increment);
+
     if (stream_id == 0) {
       session->consumed_size =
-        nghttp2_max_int32(0, session->consumed_size - window_size_increment);
+        nghttp2_max_int32(0, session->consumed_size - recv_size);
     } else {
       stream->consumed_size =
-        nghttp2_max_int32(0, stream->consumed_size - window_size_increment);
+        nghttp2_max_int32(0, stream->consumed_size - recv_size);
     }
 
     return nghttp2_session_add_window_update(session, 0, stream_id,
