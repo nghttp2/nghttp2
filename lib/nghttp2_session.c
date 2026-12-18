@@ -295,8 +295,7 @@ nghttp2_stream *nghttp2_session_get_stream(nghttp2_session *session,
   stream = (nghttp2_stream *)nghttp2_map_find(&session->streams,
                                               (nghttp2_map_key_type)stream_id);
 
-  if (stream == NULL || (stream->flags & NGHTTP2_STREAM_FLAG_CLOSED) ||
-      stream->state == NGHTTP2_STREAM_IDLE) {
+  if (stream == NULL || (stream->flags & NGHTTP2_STREAM_FLAG_CLOSED)) {
     return NULL;
   }
 
@@ -1262,57 +1261,40 @@ nghttp2_stream *nghttp2_session_open_stream(nghttp2_session *session,
                                             void *stream_user_data) {
   int rv;
   nghttp2_stream *stream;
-  int stream_alloc = 0;
   nghttp2_mem *mem;
 
   mem = &session->mem;
-  stream = nghttp2_session_get_stream_raw(session, stream_id);
 
   if (session->opt_flags &
       NGHTTP2_OPTMASK_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION) {
     flags |= NGHTTP2_STREAM_FLAG_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION;
   }
 
-  if (stream) {
-    assert(stream->state == NGHTTP2_STREAM_IDLE);
-    assert(initial_state != NGHTTP2_STREAM_IDLE);
-
-    --session->num_idle_streams;
-  } else {
-    stream = nghttp2_mem_malloc(mem, sizeof(nghttp2_stream));
-    if (stream == NULL) {
-      return NULL;
-    }
-
-    stream_alloc = 1;
+  stream = nghttp2_mem_malloc(mem, sizeof(nghttp2_stream));
+  if (stream == NULL) {
+    return NULL;
   }
 
   if (initial_state == NGHTTP2_STREAM_RESERVED) {
     flags |= NGHTTP2_STREAM_FLAG_PUSH;
   }
 
-  if (stream_alloc) {
-    nghttp2_stream_init(stream, stream_id, flags, initial_state,
-                        (int32_t)session->remote_settings.initial_window_size,
-                        (int32_t)session->local_settings.initial_window_size,
-                        stream_user_data);
-    stream->seq = session->stream_seq++;
+  nghttp2_stream_init(stream, stream_id, flags, initial_state,
+                      (int32_t)session->remote_settings.initial_window_size,
+                      (int32_t)session->local_settings.initial_window_size,
+                      stream_user_data);
+  stream->seq = session->stream_seq++;
 
-    if (!session->server) {
-      stream->extpri |= NGHTTP2_EXTPRI_INC_MASK;
-    }
+  if (!session->server) {
+    stream->extpri |= NGHTTP2_EXTPRI_INC_MASK;
+  }
 
-    rv = nghttp2_map_insert(&session->streams, (nghttp2_map_key_type)stream_id,
-                            stream);
-    if (rv != 0) {
-      nghttp2_stream_free(stream);
-      nghttp2_mem_free(mem, stream);
-      return NULL;
-    }
-  } else {
-    stream->flags = flags;
-    stream->state = initial_state;
-    stream->stream_user_data = stream_user_data;
+  rv = nghttp2_map_insert(&session->streams, (nghttp2_map_key_type)stream_id,
+                          stream);
+  if (rv != 0) {
+    nghttp2_stream_free(stream);
+    nghttp2_mem_free(mem, stream);
+    return NULL;
   }
 
   switch (initial_state) {
@@ -1327,9 +1309,6 @@ nghttp2_stream *nghttp2_session_open_stream(nghttp2_session *session,
     }
     /* Reserved stream does not count in the concurrent streams
        limit. That is one of the DOS vector. */
-    break;
-  case NGHTTP2_STREAM_IDLE:
-    ++session->num_idle_streams;
     break;
   default:
     if (nghttp2_session_is_my_stream_id(session, stream_id)) {
@@ -2466,8 +2445,7 @@ static int find_stream_on_goaway_func(void *entry, void *ptr) {
     return 0;
   }
 
-  if (stream->state != NGHTTP2_STREAM_IDLE &&
-      (stream->flags & NGHTTP2_STREAM_FLAG_CLOSED) == 0 &&
+  if ((stream->flags & NGHTTP2_STREAM_FLAG_CLOSED) == 0 &&
       stream->stream_id > arg->last_stream_id) {
     /* We are collecting streams to close because we cannot call
        nghttp2_session_close_stream() inside nghttp2_map_each().
@@ -5166,33 +5144,9 @@ int nghttp2_session_on_priority_update_received(nghttp2_session *session,
   }
 
   stream = nghttp2_session_get_stream_raw(session, priority_update->stream_id);
-  if (stream) {
-    /* Stream already exists. */
-    if (stream->flags & NGHTTP2_STREAM_FLAG_IGNORE_CLIENT_PRIORITIES) {
-      return session_call_on_frame_received(session, frame);
-    }
-  } else if (session_detect_idle_stream(session, priority_update->stream_id)) {
-    if (session->num_idle_streams + session->num_incoming_streams -
-          session->num_incoming_closing_streams >=
-        session->local_settings.max_concurrent_streams) {
-      return session_handle_invalid_connection(
-        session, frame, NGHTTP2_ERR_PROTO,
-        "PRIORITY_UPDATE: max concurrent streams exceeded");
-    }
-
-    if (session->num_idle_streams + session->num_incoming_streams >=
-        session->pending_local_max_concurrent_stream) {
-      /* Ignore priority hints for excessive streams. */
-      return session_call_on_frame_received(session, frame);
-    }
-
-    stream =
-      nghttp2_session_open_stream(session, priority_update->stream_id,
-                                  NGHTTP2_FLAG_NONE, NGHTTP2_STREAM_IDLE, NULL);
-    if (!stream) {
-      return NGHTTP2_ERR_NOMEM;
-    }
-  } else {
+  if (!stream ||
+      (stream->flags & NGHTTP2_STREAM_FLAG_IGNORE_CLIENT_PRIORITIES)) {
+    /* PRIORITY_UPDATE against idle stream is ignored */
     return session_call_on_frame_received(session, frame);
   }
 
@@ -7491,8 +7445,7 @@ int nghttp2_session_recv(nghttp2_session *session) {
  * reserved state.
  */
 static size_t session_get_num_active_streams(nghttp2_session *session) {
-  return nghttp2_map_size(&session->streams) - session->num_closed_streams -
-         session->num_idle_streams;
+  return nghttp2_map_size(&session->streams) - session->num_closed_streams;
 }
 
 int nghttp2_session_want_read(nghttp2_session *session) {

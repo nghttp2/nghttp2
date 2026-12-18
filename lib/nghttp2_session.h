@@ -270,10 +270,6 @@ struct nghttp2_session {
      |closed_stream_head|.  The current implementation only keeps
      incoming streams and session is initialized as server. */
   size_t num_closed_streams;
-  /* The number of idle streams kept in |streams| hash.  The current
-     implementation only keeps idle streams if session is initialized
-     as server. */
-  size_t num_idle_streams;
   /* The number of bytes allocated for nvbuf */
   size_t nvbuflen;
   /* Counter for detecting flooding in outbound queue.  If it exceeds
@@ -791,8 +787,7 @@ nghttp2_stream *nghttp2_session_get_stream(nghttp2_session *session,
 
 /*
  * This function behaves like nghttp2_session_get_stream(), but it
- * returns stream object even if it is marked as closed or in
- * NGHTTP2_STREAM_IDLE state.
+ * returns stream object even if it is marked as closed.
  */
 nghttp2_stream *nghttp2_session_get_stream_raw(nghttp2_session *session,
                                                int32_t stream_id);

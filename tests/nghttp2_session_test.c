@@ -146,7 +146,6 @@ static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_session_on_header_temporal_failure),
   munit_void_test(test_nghttp2_session_recv_client_magic),
   munit_void_test(test_nghttp2_session_delete_data_item),
-  munit_void_test(test_nghttp2_session_open_idle_stream),
   munit_void_test(test_nghttp2_session_cancel_reserved_remote),
   munit_void_test(test_nghttp2_session_reset_pending_headers),
   munit_void_test(test_nghttp2_session_send_data_callback),
@@ -4145,15 +4144,9 @@ void test_nghttp2_session_recv_priority_update(void) {
   nghttp2_extension frame;
   nghttp2_ext_priority_update priority_update;
   nghttp2_stream *stream;
-  nghttp2_hd_deflater deflater;
-  nghttp2_mem *mem;
   uint8_t large_field_value[sizeof(session->iframe.raw_sbuf) + 1];
   nghttp2_outbound_item *item;
-  size_t i;
-  int32_t stream_id;
   static const uint8_t field_value[] = "u=2,i";
-
-  mem = nghttp2_mem_default();
 
   memset(large_field_value, ' ', sizeof(large_field_value));
   memcpy(large_field_value, field_value, nghttp2_strlen_lit(field_value));
@@ -4196,60 +4189,9 @@ void test_nghttp2_session_recv_priority_update(void) {
   nghttp2_bufs_reset(&bufs);
 
   /* Check that priority which is received in idle state is
-     retained. */
+     ignored. */
   nghttp2_session_server_new2(&session, &callbacks, &ud, option);
 
-  session->pending_no_rfc7540_priorities = 1;
-
-  nghttp2_frame_priority_update_init(&frame, 1, (uint8_t *)field_value,
-                                     nghttp2_strlen_lit(field_value));
-
-  nghttp2_frame_pack_priority_update(&bufs, &frame);
-
-  ud.frame_recv_cb_called = 0;
-  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
-                                 nghttp2_bufs_len(&bufs));
-
-  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
-  assert_int(1, ==, ud.frame_recv_cb_called);
-  assert_uint8(NGHTTP2_PRIORITY_UPDATE, ==, ud.recv_frame_hd.type);
-  assert_uint8(NGHTTP2_FLAG_NONE, ==, ud.recv_frame_hd.flags);
-  assert_int32(0, ==, ud.recv_frame_hd.stream_id);
-
-  stream = nghttp2_session_get_stream_raw(session, 1);
-
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_IDLE, ==, stream->state);
-  assert_uint32(2, ==, nghttp2_extpri_uint8_urgency(stream->extpri));
-  assert_true(nghttp2_extpri_uint8_inc(stream->extpri));
-
-  nghttp2_hd_deflate_init(&deflater, mem);
-  nghttp2_bufs_reset(&bufs);
-  rv = pack_headers(&bufs, &deflater, 1, NGHTTP2_FLAG_END_HEADERS, reqnv,
-                    ARRLEN(reqnv), mem);
-
-  assert_ptrdiff(0, ==, rv);
-
-  ud.frame_recv_cb_called = 0;
-  rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
-                                 nghttp2_bufs_len(&bufs));
-
-  assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
-  assert_int(1, ==, ud.frame_recv_cb_called);
-  assert_uint8(NGHTTP2_HEADERS, ==, ud.recv_frame_hd.type);
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_OPENING, ==, stream->state);
-  assert_uint32(2, ==, nghttp2_extpri_uint8_urgency(stream->extpri));
-  assert_true(nghttp2_extpri_uint8_inc(stream->extpri));
-
-  nghttp2_hd_deflate_free(&deflater);
-
-  nghttp2_session_del(session);
-  nghttp2_bufs_reset(&bufs);
-
-  /* Check that priority which is received in idle state that exceeds
-     pending limit is discarded. */
-  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
-
-  session->pending_local_max_concurrent_stream = 0;
   session->pending_no_rfc7540_priorities = 1;
 
   nghttp2_frame_priority_update_init(&frame, 1, (uint8_t *)field_value,
@@ -4318,42 +4260,6 @@ void test_nghttp2_session_recv_priority_update(void) {
 
   assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
   assert_int(0, ==, ud.frame_recv_cb_called);
-
-  item = nghttp2_session_get_next_ob_item(session);
-  assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
-  assert_uint32(NGHTTP2_PROTOCOL_ERROR, ==, item->frame.goaway.error_code);
-
-  nghttp2_session_del(session);
-  nghttp2_bufs_reset(&bufs);
-
-  /* The number of idle streams exceeds the maximum. */
-  nghttp2_session_server_new2(&session, &callbacks, &ud, option);
-
-  session->pending_no_rfc7540_priorities = 1;
-  session->local_settings.max_concurrent_streams = 100;
-
-  for (i = 0; i < 101; ++i) {
-    stream_id = (int32_t)(i * 2 + 1);
-    nghttp2_frame_priority_update_init(&frame, stream_id,
-                                       (uint8_t *)field_value,
-                                       nghttp2_strlen_lit(field_value));
-
-    nghttp2_frame_pack_priority_update(&bufs, &frame);
-
-    ud.frame_recv_cb_called = 0;
-    rv = nghttp2_session_mem_recv2(session, bufs.head->buf.pos,
-                                   nghttp2_bufs_len(&bufs));
-
-    if (i < 100) {
-      assert_ptrdiff((nghttp2_ssize)nghttp2_bufs_len(&bufs), ==, rv);
-      assert_int(1, ==, ud.frame_recv_cb_called);
-      assert_uint8(NGHTTP2_PRIORITY_UPDATE, ==, ud.recv_frame_hd.type);
-    } else {
-      assert_int(0, ==, ud.frame_recv_cb_called);
-    }
-
-    nghttp2_bufs_reset(&bufs);
-  }
 
   item = nghttp2_session_get_next_ob_item(session);
   assert_uint8(NGHTTP2_GOAWAY, ==, item->frame.hd.type);
@@ -10666,70 +10572,6 @@ void test_nghttp2_session_delete_data_item(void) {
 
   assert_int(0, ==, nghttp2_submit_data2(session, NGHTTP2_FLAG_NONE, 1, &prd));
   assert_int(0, ==, nghttp2_submit_data2(session, NGHTTP2_FLAG_NONE, 3, &prd));
-
-  nghttp2_session_del(session);
-}
-
-void test_nghttp2_session_open_idle_stream(void) {
-  nghttp2_session *session;
-  static const nghttp2_session_callbacks callbacks = {0};
-  nghttp2_stream *stream;
-  nghttp2_stream *opened_stream;
-  nghttp2_frame frame;
-  nghttp2_ext_priority_update priority_update;
-
-  nghttp2_session_server_new(&session, &callbacks, NULL);
-
-  frame.ext.payload = &priority_update;
-
-  nghttp2_frame_priority_update_init(&frame.ext, 1, (uint8_t *)"u=3",
-                                     strlen("u=3"));
-
-  assert_int(0, ==,
-             nghttp2_session_on_priority_update_received(session, &frame));
-
-  stream = nghttp2_session_get_stream_raw(session, 1);
-
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_IDLE, ==, stream->state);
-  assert_null(stream->closed_next);
-  assert_size(1, ==, session->num_idle_streams);
-
-  opened_stream = open_recv_stream2(session, 1, NGHTTP2_STREAM_OPENING);
-
-  assert_ptr_equal(stream, opened_stream);
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_OPENING, ==, stream->state);
-  assert_size(0, ==, session->num_idle_streams);
-
-  nghttp2_frame_priority_free(&frame.priority);
-
-  nghttp2_session_del(session);
-
-  /* No RFC 7540 priorities */
-  nghttp2_session_server_new(&session, &callbacks, NULL);
-
-  session->pending_no_rfc7540_priorities = 1;
-
-  frame.ext.payload = &priority_update;
-
-  nghttp2_frame_priority_update_init(&frame.ext, 1, (uint8_t *)"u=3",
-                                     strlen("u=3"));
-
-  assert_int(0, ==,
-             nghttp2_session_on_priority_update_received(session, &frame));
-
-  stream = nghttp2_session_get_stream_raw(session, 1);
-
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_IDLE, ==, stream->state);
-  assert_null(stream->closed_next);
-  assert_size(1, ==, session->num_idle_streams);
-
-  opened_stream = open_recv_stream2(session, 1, NGHTTP2_STREAM_OPENING);
-
-  assert_ptr_equal(stream, opened_stream);
-  assert_enum(nghttp2_stream_state, NGHTTP2_STREAM_OPENING, ==, stream->state);
-  assert_size(0, ==, session->num_idle_streams);
-
-  nghttp2_frame_priority_free(&frame.priority);
 
   nghttp2_session_del(session);
 }
