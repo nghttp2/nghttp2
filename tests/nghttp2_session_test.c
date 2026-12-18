@@ -1739,6 +1739,60 @@ void test_nghttp2_session_consume_stream(void) {
 
   nghttp2_session_del(session);
 
+  /* Consumed bytes which have paid for the local window reduction
+     must be returned to the remote peer when
+     nghttp2_submit_window_update enlarges the window beyond the
+     reduction. */
+  nghttp2_session_server_new2(&session, callbacks, NULL, option);
+
+  stream = open_recv_stream(session, 1);
+
+  rv = nghttp2_session_set_local_window_size(session, NGHTTP2_FLAG_NONE, 1, 0);
+
+  assert_int(0, ==, rv);
+  assert_int32(-NGHTTP2_INITIAL_WINDOW_SIZE, ==, stream->recv_window_size);
+  assert_int32(NGHTTP2_INITIAL_WINDOW_SIZE, ==, stream->recv_reduction);
+
+  assert_int(0, ==,
+             nghttp2_session_update_recv_stream_window_size(
+               session, stream, NGHTTP2_INITIAL_WINDOW_SIZE, 1));
+
+  rv = nghttp2_session_consume_stream(session, 1, NGHTTP2_INITIAL_WINDOW_SIZE);
+
+  assert_int(0, ==, rv);
+  assert_null(nghttp2_session_get_next_ob_item(session));
+
+  rv = nghttp2_submit_window_update(session, NGHTTP2_FLAG_NONE, 1,
+                                    2 * NGHTTP2_INITIAL_WINDOW_SIZE);
+
+  assert_int(0, ==, rv);
+  assert_int32(2 * NGHTTP2_INITIAL_WINDOW_SIZE, ==, stream->local_window_size);
+  assert_int32(NGHTTP2_INITIAL_WINDOW_SIZE, ==, stream->recv_window_size);
+  assert_int32(0, ==, stream->recv_reduction);
+  assert_int32(NGHTTP2_INITIAL_WINDOW_SIZE, ==, stream->consumed_size);
+
+  item = nghttp2_session_get_next_ob_item(session);
+
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_WINDOW_UPDATE, ==, item->frame.hd.type);
+  assert_int32(NGHTTP2_INITIAL_WINDOW_SIZE, ==,
+               item->frame.window_update.window_size_increment);
+
+  nwrite = nghttp2_session_mem_send2(session, &data);
+
+  assert_ptrdiff(0, <, nwrite);
+
+  item = nghttp2_session_get_next_ob_item(session);
+
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_WINDOW_UPDATE, ==, item->frame.hd.type);
+  assert_int32(NGHTTP2_INITIAL_WINDOW_SIZE, ==,
+               item->frame.window_update.window_size_increment);
+  assert_int32(0, ==, stream->recv_window_size);
+  assert_int32(0, ==, stream->consumed_size);
+
+  nghttp2_session_del(session);
+
   nghttp2_option_del(option);
   nghttp2_session_callbacks_del(callbacks);
 }
@@ -1840,6 +1894,64 @@ void test_nghttp2_session_consume_connection(void) {
   assert_not_null(item);
   assert_uint8(NGHTTP2_WINDOW_UPDATE, ==, item->frame.hd.type);
   assert_int32(16383, ==, item->frame.window_update.window_size_increment);
+
+  nghttp2_session_del(session);
+
+  /* Consumed bytes which have paid for the local window reduction
+     must be returned to the remote peer when
+     nghttp2_submit_window_update enlarges the window beyond the
+     reduction. */
+  nghttp2_session_server_new2(&session, callbacks, NULL, option);
+
+  rv = nghttp2_session_set_local_window_size(session, NGHTTP2_FLAG_NONE, 0, 0);
+
+  assert_int(0, ==, rv);
+  assert_int32(-NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               session->recv_window_size);
+  assert_int32(NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               session->recv_reduction);
+
+  assert_int(0, ==,
+             nghttp2_session_update_recv_connection_window_size(
+               session, NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE));
+
+  rv = nghttp2_session_consume_connection(
+    session, NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE);
+
+  assert_int(0, ==, rv);
+  assert_null(nghttp2_session_get_next_ob_item(session));
+
+  rv = nghttp2_submit_window_update(session, NGHTTP2_FLAG_NONE, 0,
+                                    2 * NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE);
+
+  assert_int(0, ==, rv);
+  assert_int32(2 * NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               session->local_window_size);
+  assert_int32(NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               session->recv_window_size);
+  assert_int32(0, ==, session->recv_reduction);
+  assert_int32(NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               session->consumed_size);
+
+  item = nghttp2_session_get_next_ob_item(session);
+
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_WINDOW_UPDATE, ==, item->frame.hd.type);
+  assert_int32(NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               item->frame.window_update.window_size_increment);
+
+  nwrite = nghttp2_session_mem_send2(session, &data);
+
+  assert_ptrdiff(0, <, nwrite);
+
+  item = nghttp2_session_get_next_ob_item(session);
+
+  assert_not_null(item);
+  assert_uint8(NGHTTP2_WINDOW_UPDATE, ==, item->frame.hd.type);
+  assert_int32(NGHTTP2_INITIAL_CONNECTION_WINDOW_SIZE, ==,
+               item->frame.window_update.window_size_increment);
+  assert_int32(0, ==, session->recv_window_size);
+  assert_int32(0, ==, session->consumed_size);
 
   nghttp2_session_del(session);
 
