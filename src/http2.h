@@ -387,8 +387,8 @@ int lookup_method_token(std::string_view name);
 
 // Returns string representation of |method_token|.  This is wrapper
 // around llhttp_method_name from llhttp.  If |method_token| is
-// unknown, program aborts.  The returned std::string_view is guaranteed to
-// be NULL-terminated.
+// unknown, it returns an empty string.  The returned std::string_view
+// is guaranteed to be NULL-terminated.
 std::string_view to_method_string(int method_token);
 
 std::string_view normalize_path(BlockAllocator &balloc, std::string_view path,

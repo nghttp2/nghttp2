@@ -39,6 +39,7 @@ SRC = '''
   XX(31, LINK, LINK)
   XX(32, UNLINK, UNLINK)
   XX(33, SOURCE, SOURCE)
+  XX(46, QUERY, QUERY)
 '''
 
 if __name__ == '__main__':
