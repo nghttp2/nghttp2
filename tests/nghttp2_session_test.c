@@ -6852,7 +6852,9 @@ void test_nghttp2_submit_response_push_response(void) {
   nghttp2_session *session;
   static const nghttp2_session_callbacks callbacks = {
     .send_callback2 = null_send_callback,
+    .on_frame_send_callback = on_frame_send_callback,
     .on_frame_not_send_callback = on_frame_not_send_callback,
+    .on_stream_close_callback = on_stream_close_callback,
   };
   my_user_data ud;
 
@@ -6865,10 +6867,21 @@ void test_nghttp2_submit_response_push_response(void) {
   assert_int(0, ==,
              nghttp2_submit_response2(session, 2, resnv, ARRLEN(resnv), NULL));
 
+  ud.frame_send_cb_called = 0;
   ud.frame_not_send_cb_called = 0;
+  ud.stream_close_cb_called = 0;
 
   assert_int(0, ==, nghttp2_session_send(session));
   assert_int(1, ==, ud.frame_not_send_cb_called);
+  assert_uint8(NGHTTP2_HEADERS, ==, ud.not_sent_frame_type);
+  assert_int(NGHTTP2_ERR_START_STREAM_NOT_ALLOWED, ==, ud.not_sent_error);
+
+  /* The reserved stream must be reset, not left open forever. */
+  assert_int(1, ==, ud.frame_send_cb_called);
+  assert_uint8(NGHTTP2_RST_STREAM, ==, ud.sent_frame_type);
+  assert_int(1, ==, ud.stream_close_cb_called);
+  assert_uint32(NGHTTP2_REFUSED_STREAM, ==, ud.stream_close_error_code);
+  assert_null(nghttp2_session_get_stream(session, 2));
 
   nghttp2_session_del(session);
 }
