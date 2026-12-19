@@ -45,6 +45,9 @@ def config(conf)
   conf.gem :core => 'mruby-eval'
 end
 
+# Prism generates shared sources under mruby's build root.
+ENV['MRUBY_BUILD_DIR'] = ENV['BUILD_DIR']
+
 if ENV['BUILD'] == ENV['HOST'] then
   MRuby::Build.new do |conf|
     config(conf)
