@@ -420,6 +420,21 @@ static int cancel_before_frame_send_callback(nghttp2_session *session,
   return NGHTTP2_ERR_CANCEL;
 }
 
+
+static int cancel_budget_before_frame_send_callback(
+  nghttp2_session *session, const nghttp2_frame *frame, void *user_data) {
+  my_user_data *ud = (my_user_data *)user_data;
+  (void)session;
+  (void)frame;
+
+  if (ud->before_frame_send_cb_called > 0) {
+    --ud->before_frame_send_cb_called;
+    return NGHTTP2_ERR_CANCEL;
+  }
+
+  return 0;
+}
+
 static int on_data_chunk_recv_callback(nghttp2_session *session, uint8_t flags,
                                        int32_t stream_id, const uint8_t *data,
                                        size_t len, void *user_data) {
@@ -11514,6 +11529,137 @@ void test_nghttp2_session_cancel_from_before_frame_send(void) {
   assert_size(4096, ==, session->hd_deflater.ctx.hd_table_bufsize_max);
 
   nghttp2_session_del(session);
+
+  /* Canceling SETTINGS must remove its inflight entry, so that the
+     ACK for a later SETTINGS frame does not apply the canceled
+     entries. */
+  {
+    static const nghttp2_session_callbacks cancel_callbacks = {
+      .before_frame_send_callback = cancel_budget_before_frame_send_callback,
+      .on_frame_not_send_callback = on_frame_not_send_callback,
+      .send_callback2 = null_send_callback,
+    };
+    static const nghttp2_settings_entry iv_iws = {
+      .settings_id = NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE,
+      .value = 0,
+    };
+    static const nghttp2_settings_entry iv_mcs = {
+      .settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS,
+      .value = 1,
+    };
+    static const uint8_t peer_settings[] = {0, 0, 0, 4, 0, 0, 0, 0, 0};
+    static const uint8_t settings_ack[] = {0, 0, 0, 4, 1, 0, 0, 0, 0};
+
+    nghttp2_session_client_new(&session, &cancel_callbacks, &ud);
+
+    ud.before_frame_send_cb_called = 1;
+
+    rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv_iws, 1);
+    assert_int(0, ==, rv);
+
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_null(session->inflight_settings_head);
+
+    rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv_mcs, 1);
+    assert_int(0, ==, rv);
+
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_not_null(session->inflight_settings_head);
+
+    nghttp2_session_mem_recv2(session, peer_settings, sizeof(peer_settings));
+    nghttp2_session_mem_recv2(session, settings_ack, sizeof(settings_ack));
+
+    assert_uint32(NGHTTP2_INITIAL_WINDOW_SIZE, ==,
+                  session->local_settings.initial_window_size);
+    assert_uint32(1, ==, session->local_settings.max_concurrent_streams);
+    assert_null(session->inflight_settings_head);
+
+    nghttp2_session_del(session);
+  }
+
+  /* Canceling WINDOW_UPDATE must clear window_update_queued, so
+     that automatic WINDOW_UPDATE can be queued again. */
+  {
+    static const nghttp2_session_callbacks cancel_callbacks = {
+      .before_frame_send_callback = cancel_budget_before_frame_send_callback,
+      .on_frame_not_send_callback = on_frame_not_send_callback,
+      .send_callback2 = null_send_callback,
+    };
+
+    nghttp2_session_server_new(&session, &cancel_callbacks, &ud);
+
+    stream = open_recv_stream(session, 1);
+
+    ud.before_frame_send_cb_called = 2;
+
+    rv = nghttp2_submit_window_update(session, NGHTTP2_FLAG_NONE, 0, 1000);
+    assert_int(0, ==, rv);
+    rv = nghttp2_submit_window_update(session, NGHTTP2_FLAG_NONE, 1, 1000);
+    assert_int(0, ==, rv);
+    assert_true(session->window_update_queued);
+    assert_true(stream->window_update_queued);
+
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_false(session->window_update_queued);
+    assert_false(stream->window_update_queued);
+
+    nghttp2_session_del(session);
+  }
+
+  /* Canceling SETTINGS ACK must not decrement the outbound ACK
+     flood counter twice; prep already decremented it.  Canceling
+     SETTINGS must not resurrect the pending NO_RFC7540 sentinel. */
+  {
+    static const nghttp2_session_callbacks cancel_callbacks = {
+      .before_frame_send_callback = cancel_budget_before_frame_send_callback,
+      .on_frame_not_send_callback = on_frame_not_send_callback,
+      .send_callback2 = null_send_callback,
+    };
+    static const uint8_t peer_settings[] = {0, 0, 0, 4, 0, 0, 0, 0, 0};
+    static const nghttp2_settings_entry iv_mcs = {
+      .settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS,
+      .value = 1,
+    };
+    static const nghttp2_settings_entry iv_no_rfc = {
+      .settings_id = NGHTTP2_SETTINGS_NO_RFC7540_PRIORITIES,
+      .value = 1,
+    };
+
+    nghttp2_session_server_new(&session, &cancel_callbacks, &ud);
+
+    nghttp2_session_mem_recv2(session, peer_settings, sizeof(peer_settings));
+    assert_size(1, ==, session->obq_flood_counter_);
+
+    ud.before_frame_send_cb_called = 1;
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_size(0, ==, session->obq_flood_counter_);
+
+    nghttp2_session_del(session);
+
+    nghttp2_session_client_new(&session, &cancel_callbacks, &ud);
+
+    rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, NULL, 0);
+    assert_int(0, ==, rv);
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_uint8(0, ==, session->pending_no_rfc7540_priorities);
+
+    ud.before_frame_send_cb_called = 1;
+    rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv_mcs, 1);
+    assert_int(0, ==, rv);
+    rv = nghttp2_session_send(session);
+    assert_int(0, ==, rv);
+    assert_uint8(0, ==, session->pending_no_rfc7540_priorities);
+
+    rv = nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, &iv_no_rfc, 1);
+    assert_int(NGHTTP2_ERR_INVALID_ARGUMENT, ==, rv);
+
+    nghttp2_session_del(session);
+  }
 }
 
 void test_nghttp2_session_too_many_settings(void) {

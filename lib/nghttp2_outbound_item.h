@@ -124,6 +124,32 @@ typedef struct {
   uint8_t builtin;
 } nghttp2_ext_aux_data;
 
+/* struct used for WINDOW_UPDATE frame */
+typedef struct {
+  /* Portion of the increment which returns received bytes to the
+     remote peer.  If the frame is canceled, this credit is restored
+     so that it is not lost. */
+  int32_t recv_credit;
+  /* nonzero if this frame was requeued after a cancellation; a
+     second cancellation discards it instead of requeueing again. */
+  uint8_t requeued;
+} nghttp2_window_update_aux_data;
+
+/* struct used for SETTINGS frame */
+typedef struct {
+  /* nghttp2_inflight_settings entry created for this frame, or NULL
+     for SETTINGS ACK.  Stored as void* to avoid a circular include. */
+  void *inflight_settings;
+  /* Snapshot of pending limits before this frame was submitted,
+     restored if this frame is canceled and no later SETTINGS frame
+     remains inflight. */
+  uint32_t pending_local_max_concurrent_stream;
+  uint32_t pending_max_header_list_size;
+  uint8_t pending_enable_push;
+  uint8_t pending_enable_connect_protocol;
+  uint8_t pending_no_rfc7540_priorities;
+} nghttp2_settings_aux_data;
+
 /* Additional data which cannot be stored in nghttp2_frame struct */
 typedef union {
   nghttp2_data_aux_data data;
@@ -131,6 +157,8 @@ typedef union {
   nghttp2_goaway_aux_data goaway;
   nghttp2_rst_stream_aux_data rst_stream;
   nghttp2_ext_aux_data ext;
+  nghttp2_window_update_aux_data window_update;
+  nghttp2_settings_aux_data settings;
 } nghttp2_aux_data;
 
 struct nghttp2_outbound_item;
