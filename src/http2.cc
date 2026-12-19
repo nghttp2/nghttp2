@@ -1238,6 +1238,10 @@ int lookup_method_token(std::string_view name) {
 
 std::string_view to_method_string(int method_token) {
   // we happened to use same value for method with llhttp.
+  if (method_token < 0 || method_token >= HTTP_ALL_METHOD_COUNT) {
+    return ""sv;
+  }
+
   auto name = llhttp_method_name(static_cast<llhttp_method>(method_token));
   if (!name) {
     return ""sv;
