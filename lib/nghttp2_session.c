@@ -425,7 +425,8 @@ static void active_outbound_item_reset(nghttp2_active_outbound_item *aob,
 
 #define NGHTTP2_STREAM_MAX_CYCLE_GAP ((uint64_t)NGHTTP2_MAX_FRAME_SIZE_MAX)
 
-static int stream_less(const void *lhsx, const void *rhsx) {
+static int stream_less(const nghttp2_pq_entry *lhsx,
+                       const nghttp2_pq_entry *rhsx) {
   const nghttp2_stream *lhs, *rhs;
 
   lhs = nghttp2_struct_of(lhsx, nghttp2_stream, pq_entry);
@@ -972,16 +973,16 @@ static int session_resume_deferred_stream_item(nghttp2_session *session,
 static nghttp2_outbound_item *
 session_sched_get_next_outbound_item(nghttp2_session *session) {
   size_t i;
-  nghttp2_pq_entry *ent;
   nghttp2_stream *stream;
+  nghttp2_pq *pq;
 
   for (i = 0; i < NGHTTP2_EXTPRI_URGENCY_LEVELS; ++i) {
-    ent = nghttp2_pq_top(&session->sched[i].ob_data);
-    if (!ent) {
+    pq = &session->sched[i].ob_data;
+    if (nghttp2_pq_empty(pq)) {
       continue;
     }
 
-    stream = nghttp2_struct_of(ent, nghttp2_stream, pq_entry);
+    stream = nghttp2_struct_of(nghttp2_pq_top(pq), nghttp2_stream, pq_entry);
     return stream->item;
   }
 
@@ -1006,9 +1007,6 @@ static void session_sched_reschedule_stream(nghttp2_session *session,
   uint32_t urgency = nghttp2_extpri_uint8_urgency(stream->extpri);
   int inc = nghttp2_extpri_uint8_inc(stream->extpri);
   uint64_t penalty = (uint64_t)stream->last_writelen;
-  int rv;
-
-  (void)rv;
 
   assert(urgency < NGHTTP2_EXTPRI_URGENCY_LEVELS);
 
@@ -1018,15 +1016,11 @@ static void session_sched_reschedule_stream(nghttp2_session *session,
     return;
   }
 
-  nghttp2_pq_remove(pq, &stream->pq_entry);
-
   stream->cycle += penalty;
 
   session_update_sched_max_cycle(session, urgency, stream->cycle);
 
-  rv = nghttp2_pq_push(pq, &stream->pq_entry);
-
-  assert(0 == rv);
+  nghttp2_pq_sift_down(pq, &stream->pq_entry);
 }
 
 static int session_update_stream_priority(nghttp2_session *session,

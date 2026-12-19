@@ -30,7 +30,6 @@
 
 static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_pq),
-  munit_void_test(test_nghttp2_pq_update),
   munit_void_test(test_nghttp2_pq_remove),
   munit_test_end(),
 };
@@ -59,7 +58,7 @@ static string_entry *string_entry_new(const char *s) {
 
 static void string_entry_del(string_entry *ent) { free(ent); }
 
-static int pq_less(const void *lhs, const void *rhs) {
+static int pq_less(const nghttp2_pq_entry *lhs, const nghttp2_pq_entry *rhs) {
   return strcmp(((string_entry *)lhs)->s, ((string_entry *)rhs)->s) < 0;
 }
 
@@ -109,7 +108,6 @@ void test_nghttp2_pq(void) {
 
   assert_true(nghttp2_pq_empty(&pq));
   assert_size(0, ==, nghttp2_pq_size(&pq));
-  assert_null(nghttp2_pq_top(&pq));
 
   /* Add bunch of entry to see realloc works */
   for (i = 0; i < 10000; ++i) {
@@ -133,50 +131,10 @@ typedef struct {
   int val;
 } node;
 
-static int node_less(const void *lhs, const void *rhs) {
+static int node_less(const nghttp2_pq_entry *lhs, const nghttp2_pq_entry *rhs) {
   node *ln = (node *)lhs;
   node *rn = (node *)rhs;
   return ln->key < rn->key;
-}
-
-static int node_update(nghttp2_pq_entry *item, void *arg) {
-  node *nd = (node *)item;
-  (void)arg;
-
-  if ((nd->key % 2) == 0) {
-    nd->key *= -1;
-    return 1;
-  } else {
-    return 0;
-  }
-}
-
-void test_nghttp2_pq_update(void) {
-  nghttp2_pq pq;
-  node nodes[10];
-  int i;
-  node *nd;
-  static const int ans[] = {-8, -6, -4, -2, 0, 1, 3, 5, 7, 9};
-
-  nghttp2_pq_init(&pq, node_less, nghttp2_mem_default());
-
-  for (i = 0; i < (int)(sizeof(nodes) / sizeof(nodes[0])); ++i) {
-    nodes[i] = (node){
-      .key = i,
-      .val = i,
-    };
-    nghttp2_pq_push(&pq, &nodes[i].ent);
-  }
-
-  nghttp2_pq_update(&pq, node_update, NULL);
-
-  for (i = 0; i < (int)(sizeof(nodes) / sizeof(nodes[0])); ++i) {
-    nd = (node *)nghttp2_pq_top(&pq);
-    assert_int(ans[i], ==, nd->key);
-    nghttp2_pq_pop(&pq);
-  }
-
-  nghttp2_pq_free(&pq);
 }
 
 static void push_nodes(nghttp2_pq *pq, node *dest, size_t n) {
