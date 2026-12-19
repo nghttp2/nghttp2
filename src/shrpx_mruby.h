@@ -31,7 +31,6 @@
 #include <expected>
 
 #include <mruby.h>
-#include <mruby/proc.h>
 
 #include "template.h"
 #include "errors.h"

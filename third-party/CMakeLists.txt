@@ -54,9 +54,10 @@ if(ENABLE_THIRD_PARTY)
     else()
       set(_byproducts BYPRODUCTS "mruby/build/lib/${MRUBY_LIBRARY}")
     endif()
+    configure_file(build_config.rb "${MRUBY_BUILD_DIR}/build_config.rb" COPYONLY)
     add_custom_target(mruby
       COMMAND ${ENV_COMMAND}
-        "MRUBY_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/build_config.rb"
+        "MRUBY_CONFIG=${MRUBY_BUILD_DIR}/build_config.rb"
         "BUILD_DIR=${MRUBY_BUILD_DIR}"
         "INSTALL_DIR=${MRUBY_BUILD_DIR}/install/bin"
         "MRUBY_CC=${CMAKE_C_COMPILER}" "MRUBY_CXX=${CMAKE_CXX_COMPILER}"
