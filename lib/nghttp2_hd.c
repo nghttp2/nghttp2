@@ -630,7 +630,8 @@ static int hd_ringbuf_init(nghttp2_hd_ringbuf *ringbuf, size_t bufsize,
     return NGHTTP2_ERR_NOMEM;
   }
 
-  ringbuf->buffer = nghttp2_mem_malloc(mem, sizeof(nghttp2_hd_entry *) * size);
+  ringbuf->buffer =
+    nghttp2_mem_malloc_array(mem, size, sizeof(nghttp2_hd_entry *));
   if (ringbuf->buffer == NULL) {
     return NGHTTP2_ERR_NOMEM;
   }
@@ -657,7 +658,7 @@ static int hd_ringbuf_reserve(nghttp2_hd_ringbuf *ringbuf, size_t bufsize,
   }
   for (size = 1; size < bufsize; size <<= 1)
     ;
-  buffer = nghttp2_mem_malloc(mem, sizeof(nghttp2_hd_entry *) * size);
+  buffer = nghttp2_mem_malloc_array(mem, size, sizeof(nghttp2_hd_entry *));
   if (buffer == NULL) {
     return NGHTTP2_ERR_NOMEM;
   }

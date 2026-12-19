@@ -24,6 +24,8 @@
  */
 #include "nghttp2_mem.h"
 
+#include <stdint.h>
+
 static void *default_malloc(size_t size, void *mem_user_data) {
   (void)mem_user_data;
 
@@ -75,4 +77,21 @@ void *nghttp2_mem_calloc(nghttp2_mem *mem, size_t nmemb, size_t size) {
 
 void *nghttp2_mem_realloc(nghttp2_mem *mem, void *ptr, size_t size) {
   return mem->realloc(ptr, size, mem->mem_user_data);
+}
+
+void *nghttp2_mem_malloc_array(nghttp2_mem *mem, size_t nmemb, size_t size) {
+  if (nmemb != 0 && size > SIZE_MAX / nmemb) {
+    return NULL;
+  }
+
+  return nghttp2_mem_malloc(mem, nmemb * size);
+}
+
+void *nghttp2_mem_realloc_array(nghttp2_mem *mem, void *ptr, size_t nmemb,
+                                size_t size) {
+  if (nmemb != 0 && size > SIZE_MAX / nmemb) {
+    return NULL;
+  }
+
+  return nghttp2_mem_realloc(mem, ptr, nmemb * size);
 }
