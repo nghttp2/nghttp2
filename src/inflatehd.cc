@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <vector>
 #include <print>
+#include <utility>
 
 #include <jansson.h>
 
@@ -121,8 +122,19 @@ static int inflate_hd(json_t *obj, nghttp2_hd_inflater *inflater, int seq) {
                    seq);
       return -1;
     }
-    auto rv = nghttp2_hd_inflate_change_table_size(
-      inflater, static_cast<size_t>(json_integer_value(table_size)));
+
+    auto size = json_integer_value(table_size);
+
+    if (!std::in_range<size_t>(size)) {
+      std::println(
+        stderr,
+        "The value of 'header_table_size key' is negative or too large at {}",
+        seq);
+      return -1;
+    }
+
+    auto rv =
+      nghttp2_hd_inflate_change_table_size(inflater, static_cast<size_t>(size));
     if (rv != 0) {
       std::println(stderr,
                    "nghttp2_hd_change_table_size() failed with error {} at {}",

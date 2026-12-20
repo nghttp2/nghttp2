@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <vector>
 #include <print>
+#include <utility>
 
 #include <jansson.h>
 
@@ -409,7 +410,7 @@ int main(int argc, char **argv) {
     case 's': {
       // --table-size
       auto n = util::parse_uint(optarg);
-      if (!n) {
+      if (!n || !std::in_range<size_t>(*n)) {
         std::println(stderr, "-s: Bad option value");
         exit(EXIT_FAILURE);
       }
@@ -419,7 +420,7 @@ int main(int argc, char **argv) {
     case 'S': {
       // --deflate-table-size
       auto n = util::parse_uint(optarg);
-      if (!n) {
+      if (!n || !std::in_range<size_t>(*n)) {
         std::println(stderr, "-S: Bad option value");
         exit(EXIT_FAILURE);
       }
