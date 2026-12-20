@@ -845,8 +845,9 @@ ngtcp2_ssize Http3Upstream::write_pkt(ngtcp2_path *path, ngtcp2_pkt_info *pi,
     auto v = vec.data();
     auto vcnt = static_cast<size_t>(sveccnt);
 
-    uint32_t flags =
-      NGTCP2_WRITE_STREAM_FLAG_MORE | NGTCP2_WRITE_STREAM_FLAG_PADDING;
+    uint32_t flags = NGTCP2_WRITE_STREAM_FLAG_MORE |
+                     NGTCP2_WRITE_STREAM_FLAG_PADDING |
+                     NGTCP2_WRITE_STREAM_FLAG_ALLOW_TAIL_SPLIT_MERGE;
     if (fin) {
       flags |= NGTCP2_WRITE_STREAM_FLAG_FIN;
     }
@@ -1413,15 +1414,29 @@ Http3Upstream::on_downstream_header_complete(Downstream *downstream) {
     log_response_headers(downstream, nva);
   }
 
-  auto priority = resp.fs.header(http2::HD_PRIORITY);
-  if (priority) {
-    nghttp3_pri pri;
+  if (nghttp3_pri client_pri;
+      nghttp3_conn_get_stream_priority2(httpconn_, &client_pri,
+                                        downstream->get_stream_id()) == 0) {
+    auto pri = client_pri;
+    auto pri_ok = false;
 
-    if (nghttp3_conn_get_stream_priority2(httpconn_, &pri,
-                                          downstream->get_stream_id()) == 0 &&
-        nghttp3_pri_parse_priority(
-          &pri, reinterpret_cast<const uint8_t *>(priority->value.data()),
-          priority->value.size()) == 0) {
+    for (const auto &kv : resp.fs.headers()) {
+      if (kv.token != http2::HD_PRIORITY) {
+        continue;
+      }
+
+      if (nghttp3_pri_parse_priority2(
+            &pri, &client_pri,
+            reinterpret_cast<const uint8_t *>(kv.value.data()),
+            kv.value.size()) != 0) {
+        pri_ok = false;
+        break;
+      }
+
+      pri_ok = true;
+    }
+
+    if (pri_ok) {
       rv = nghttp3_conn_set_server_stream_priority(
         httpconn_, downstream->get_stream_id(), &pri);
       if (rv != 0) {

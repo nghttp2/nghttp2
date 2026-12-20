@@ -115,8 +115,8 @@ following libraries are required:
   wolfSSL; or LibreSSL (does not support 0RTT); or aws-lc; or
   `BoringSSL <https://boringssl.googlesource.com/boringssl/>`_ (commit
   ed9209cff8b5a2fbc6c10050f29b3355048bda85); or OpenSSL >= 3.5.0
-* `ngtcp2 <https://github.com/ngtcp2/ngtcp2>`_ >= 1.23.0
-* `nghttp3 <https://github.com/ngtcp2/nghttp3>`_ >= 1.17.0
+* `ngtcp2 <https://github.com/ngtcp2/ngtcp2>`_ >= 1.27.0
+* `nghttp3 <https://github.com/ngtcp2/nghttp3>`_ >= 1.20.0
 
 Use ``--enable-http3`` configure option to enable HTTP/3 feature for
 h2load and nghttpx.
@@ -328,7 +328,7 @@ Build aws-lc:
 
 .. code-block:: text
 
-   $ git clone --depth 1 -b v5.12.0 https://github.com/aws/aws-lc
+   $ git clone --depth 1 -b v5.18.0 https://github.com/aws/aws-lc
    $ cd aws-lc
    $ cmake -B build -DDISABLE_GO=ON --install-prefix=$PWD/opt
    $ make -j$(nproc) -C build
@@ -339,7 +339,7 @@ Build nghttp3:
 
 .. code-block:: text
 
-   $ git clone --depth 1 -b v1.19.0 https://github.com/ngtcp2/nghttp3
+   $ git clone --depth 1 -b v1.20.0 https://github.com/ngtcp2/nghttp3
    $ cd nghttp3
    $ git submodule update --init --depth 1
    $ autoreconf -i
@@ -352,7 +352,7 @@ Build ngtcp2:
 
 .. code-block:: text
 
-   $ git clone --depth 1 -b v1.26.0 https://github.com/ngtcp2/ngtcp2
+   $ git clone --depth 1 -b v1.27.0 https://github.com/ngtcp2/ngtcp2
    $ cd ngtcp2
    $ git submodule update --init --depth 1
    $ autoreconf -i
