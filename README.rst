@@ -224,7 +224,7 @@ used:
 
 .. code-block:: text
 
-    $ git submodule update --init
+    $ git submodule update --init --recursive
     $ autoreconf -i
     $ automake
     $ autoconf
