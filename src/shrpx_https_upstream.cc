@@ -25,6 +25,7 @@
 #include "shrpx_https_upstream.h"
 
 #include <cassert>
+#include <utility>
 
 #include "shrpx_client_handler.h"
 #include "shrpx_downstream.h"
@@ -368,7 +369,7 @@ int htp_hdrs_completecb(llhttp_t *htp) {
     // content-length header field.  If we don't have both
     // transfer-encoding and content-length header field, we assume
     // that there is no request body.
-    if (htp->content_length > std::numeric_limits<int64_t>::max()) {
+    if (!std::in_range<int64_t>(htp->content_length)) {
       return -1;
     }
 

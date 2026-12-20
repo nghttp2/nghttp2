@@ -71,6 +71,7 @@
 #include <span>
 #include <expected>
 #include <print>
+#include <utility>
 
 #include "ssl_compat.h"
 
@@ -849,7 +850,7 @@ get_inherited_unix_domain_socket_from_env(Config *config) {
       continue;
     }
     auto fd = util::parse_uint(std::string_view{value, endfd});
-    if (!fd) {
+    if (!fd || !std::in_range<int>(*fd)) {
       Log{WARN} << "Could not parse file descriptor from "
                 << std::string_view{value, endfd};
       continue;
@@ -904,7 +905,13 @@ std::expected<pid_t, Error> get_orig_pid_from_env() {
     return std::unexpected{maybe_n.error()};
   }
 
-  return static_cast<pid_t>(*maybe_n);
+  auto n = *maybe_n;
+
+  if (!std::in_range<pid_t>(n)) {
+    return std::unexpected{Error::INTEGER_OVERFLOW};
+  }
+
+  return static_cast<pid_t>(n);
 }
 } // namespace
 
@@ -939,7 +946,7 @@ get_inherited_quic_lingering_worker_process_from_env() {
     }
 
     auto fd = util::parse_uint(std::string_view{env, end_fd});
-    if (!fd) {
+    if (!fd || !std::in_range<int>(*fd)) {
       Log{WARN} << "Could not parse file descriptor from "
                 << std::string_view{env, static_cast<size_t>(end_fd - env)};
       continue;

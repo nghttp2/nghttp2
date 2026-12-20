@@ -41,6 +41,7 @@
 #include <string>
 #include <iomanip>
 #include <print>
+#include <utility>
 
 #include "ssl_compat.h"
 
@@ -176,7 +177,7 @@ set_alpn_prefs(std::vector<unsigned char> &out,
   size_t len = 0;
 
   for (const auto &proto : protos) {
-    if (proto.size() > 255) {
+    if (!std::in_range<uint8_t>(proto.size())) {
       Log{FATAL} << "Too long ALPN identifier: " << proto.size();
       return std::unexpected{Error::INVALID_ARGUMENT};
     }
@@ -184,7 +185,7 @@ set_alpn_prefs(std::vector<unsigned char> &out,
     len += 1 + proto.size();
   }
 
-  if (len > (1 << 16) - 1) {
+  if (!std::in_range<uint16_t>(len)) {
     Log{FATAL} << "Too long ALPN identifier list: " << len;
     return std::unexpected{Error::INVALID_ARGUMENT};
   }
@@ -2508,7 +2509,7 @@ std::expected<time_t, Error> time_t_from_asn1_time(const ASN1_TIME *at) {
   }
 
   auto t = static_cast<uint64_t>(days) * 86400 + static_cast<uint64_t>(secs);
-  if (t > std::numeric_limits<time_t>::max()) {
+  if (!std::in_range<time_t>(t)) {
     return std::unexpected{Error::INTEGER_OVERFLOW};
   }
 

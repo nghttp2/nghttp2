@@ -36,6 +36,7 @@
 
 #include <cerrno>
 #include <algorithm>
+#include <utility>
 
 #include "shrpx_upstream.h"
 #include "shrpx_http2_upstream.h"
@@ -1256,7 +1257,7 @@ ssize_t parse_proxy_line_port(const uint8_t *first, const uint8_t *last) {
     port *= 10;
     port += *p - '0';
 
-    if (port > 65535) {
+    if (!std::in_range<uint16_t>(port)) {
       return -1;
     }
   }
