@@ -197,6 +197,17 @@ required packages:
       libc-ares-dev libjemalloc-dev libsystemd-dev \
       ruby-dev bison libelf-dev
 
+If you are using openSUSE, run the following to install the
+required packages:
+
+.. code-block:: text
+
+    sudo zypper install gcc-c++ clang make binutils autoconf automake \
+      libtool pkg-config \
+      zlib-devel libopenssl-devel libxml2-devel libev-devel \
+      libjansson-devel c-ares-devel jemalloc-devel systemd-devel \
+      ruby-devel bison libelf-devel
+
 Building nghttp2 from release tar archive
 -----------------------------------------
 
