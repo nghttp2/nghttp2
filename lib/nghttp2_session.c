@@ -806,6 +806,48 @@ static void inflight_settings_del(nghttp2_inflight_settings *settings,
   nghttp2_mem_free(mem, settings);
 }
 
+
+/* Undo the state recorded when a SETTINGS frame was queued, after
+   the application cancels its transmission from
+   before_frame_send_callback.  The exact inflight entry created for
+   this frame must be removed, otherwise the ACK for a later
+   SETTINGS frame would apply the canceled entries.  If no later
+   SETTINGS frame remains inflight, pending limits are restored to
+   the snapshot taken before this frame was submitted. */
+static void session_cancel_settings(nghttp2_session *session,
+                                    nghttp2_outbound_item *item) {
+  nghttp2_inflight_settings **i;
+  nghttp2_settings_aux_data *aux_data;
+
+  aux_data = &item->aux_data.settings;
+
+  if (!aux_data->inflight_settings) {
+    return;
+  }
+
+  for (i = &session->inflight_settings_head; *i; i = &(*i)->next) {
+    if (*i == aux_data->inflight_settings) {
+      int is_tail = (*i)->next == NULL;
+
+      *i = (*i)->next;
+      inflight_settings_del(aux_data->inflight_settings, &session->mem);
+
+      if (is_tail) {
+        session->pending_local_max_concurrent_stream =
+          aux_data->pending_local_max_concurrent_stream;
+        session->pending_max_header_list_size =
+          aux_data->pending_max_header_list_size;
+        session->pending_enable_push = aux_data->pending_enable_push;
+        session->pending_enable_connect_protocol =
+          aux_data->pending_enable_connect_protocol;
+        session->pending_no_rfc7540_priorities =
+          aux_data->pending_no_rfc7540_priorities;
+      }
+      break;
+    }
+  }
+}
+
 void nghttp2_session_del(nghttp2_session *session) {
   nghttp2_mem *mem;
   nghttp2_inflight_settings *settings;
@@ -3002,13 +3044,6 @@ static nghttp2_ssize nghttp2_session_mem_send_internal(nghttp2_session *session,
           int32_t opened_stream_id = 0;
           uint32_t error_code = NGHTTP2_INTERNAL_ERROR;
 
-          if (session->callbacks.on_frame_not_send_callback) {
-            if (session->callbacks.on_frame_not_send_callback(
-                  session, frame, rv, session->user_data) != 0) {
-              return NGHTTP2_ERR_CALLBACK_FAILURE;
-            }
-          }
-
           /* The header block of canceled HEADERS or PUSH_PROMISE has
              already been compressed, and the entries it added to the
              dynamic table of the encoder (and the table size update
@@ -3018,6 +3053,59 @@ static nghttp2_ssize nghttp2_session_mem_send_internal(nghttp2_session *session,
              size so that the remote decoder empties its dynamic table
              as well. */
           switch (item->frame.hd.type) {
+          case NGHTTP2_WINDOW_UPDATE: {
+            nghttp2_stream *stream = NULL;
+            int32_t recv_credit = item->aux_data.window_update.recv_credit;
+
+            /* Clear the queued flag recorded when the frame was
+               queued; otherwise no automatic WINDOW_UPDATE is ever
+               queued again for this stream/connection.  Restore the
+               received-bytes credit the frame carried, and requeue
+               it once if it was entirely credit, so that a peer
+               which exhausted its window is not stalled forever. */
+            if (item->frame.hd.stream_id == 0) {
+              session->window_update_queued = 0;
+              session->recv_window_size += recv_credit;
+            } else {
+              stream = nghttp2_session_get_stream(
+                session, item->frame.hd.stream_id);
+              if (stream) {
+                stream->window_update_queued = 0;
+                stream->recv_window_size += recv_credit;
+              }
+            }
+
+            if (recv_credit > 0 &&
+                recv_credit ==
+                  item->frame.window_update.window_size_increment &&
+                !item->aux_data.window_update.requeued &&
+                (item->frame.hd.stream_id == 0 || stream)) {
+              int rv2;
+
+              if (item->frame.hd.stream_id == 0) {
+                session->recv_window_size -= recv_credit;
+              } else {
+                stream->recv_window_size -= recv_credit;
+              }
+
+              rv2 = nghttp2_session_add_window_update(
+                session, NGHTTP2_FLAG_NONE, item->frame.hd.stream_id,
+                recv_credit, recv_credit);
+              if (nghttp2_is_fatal(rv2)) {
+                return rv2;
+              }
+              /* Mark the requeued frame so a second cancellation
+                 discards it instead of looping.  It is the last
+                 item in ob_reg. */
+              if (session->ob_reg.tail) {
+                session->ob_reg.tail->aux_data.window_update.requeued = 1;
+              }
+            }
+            break;
+          }
+          case NGHTTP2_SETTINGS:
+            session_cancel_settings(session, item);
+            break;
           case NGHTTP2_HEADERS:
           case NGHTTP2_PUSH_PROMISE:
             nghttp2_hd_deflate_change_table_size(&session->hd_deflater, 0);
@@ -3053,6 +3141,15 @@ static nghttp2_ssize nghttp2_session_mem_send_internal(nghttp2_session *session,
 
             if (nghttp2_is_fatal(rv2)) {
               return rv2;
+            }
+          }
+
+          /* Notify after cleanup, so that a replacement frame
+             submitted from the callback sees consistent state. */
+          if (session->callbacks.on_frame_not_send_callback) {
+            if (session->callbacks.on_frame_not_send_callback(
+                  session, frame, rv, session->user_data) != 0) {
+              return NGHTTP2_ERR_CALLBACK_FAILURE;
             }
           }
 
@@ -4433,9 +4530,9 @@ static int update_local_initial_window_size_func(void *entry, void *ptr) {
 
   if (nghttp2_should_send_window_update(stream->local_window_size,
                                         stream->recv_window_size)) {
-    rv = nghttp2_session_add_window_update(arg->session, NGHTTP2_FLAG_NONE,
-                                           stream->stream_id,
-                                           stream->recv_window_size);
+    rv = nghttp2_session_add_window_update(
+      arg->session, NGHTTP2_FLAG_NONE, stream->stream_id,
+      stream->recv_window_size, stream->recv_window_size);
     if (rv != 0) {
       return rv;
     }
@@ -5348,8 +5445,10 @@ int nghttp2_session_update_recv_stream_window_size(nghttp2_session *session,
       stream->window_update_queued == 0 &&
       nghttp2_should_send_window_update(stream->local_window_size,
                                         stream->recv_window_size)) {
-    rv = nghttp2_session_add_window_update(
-      session, NGHTTP2_FLAG_NONE, stream->stream_id, stream->recv_window_size);
+    rv = nghttp2_session_add_window_update(session, NGHTTP2_FLAG_NONE,
+                                           stream->stream_id,
+                                           stream->recv_window_size,
+                                           stream->recv_window_size);
     if (rv != 0) {
       return rv;
     }
@@ -5375,6 +5474,7 @@ int nghttp2_session_update_recv_connection_window_size(nghttp2_session *session,
     /* Use stream ID 0 to update connection-level flow control
        window */
     rv = nghttp2_session_add_window_update(session, NGHTTP2_FLAG_NONE, 0,
+                                           session->recv_window_size,
                                            session->recv_window_size);
     if (rv != 0) {
       return rv;
@@ -5416,7 +5516,7 @@ static int session_update_consumed_size(nghttp2_session *session,
 
     if (nghttp2_should_send_window_update(local_window_size, recv_size)) {
       rv = nghttp2_session_add_window_update(session, NGHTTP2_FLAG_NONE,
-                                             stream_id, recv_size);
+                                             stream_id, recv_size, recv_size);
 
       if (rv != 0) {
         return rv;
@@ -7600,7 +7700,8 @@ int nghttp2_session_add_goaway(nghttp2_session *session, int32_t last_stream_id,
 
 int nghttp2_session_add_window_update(nghttp2_session *session, uint8_t flags,
                                       int32_t stream_id,
-                                      int32_t window_size_increment) {
+                                      int32_t window_size_increment,
+                                      int32_t recv_credit) {
   int rv;
   nghttp2_outbound_item *item;
   nghttp2_frame *frame;
@@ -7618,6 +7719,8 @@ int nghttp2_session_add_window_update(nghttp2_session *session, uint8_t flags,
 
   nghttp2_frame_window_update_init(&frame->window_update, flags, stream_id,
                                    window_size_increment);
+
+  item->aux_data.window_update.recv_credit = recv_credit;
 
   rv = nghttp2_session_add_item(session, item);
 
@@ -7708,6 +7811,17 @@ int nghttp2_session_add_settings(nghttp2_session *session, uint8_t flags,
   }
 
   nghttp2_outbound_item_init(item);
+
+  item->aux_data.settings.inflight_settings = inflight_settings;
+  item->aux_data.settings.pending_local_max_concurrent_stream =
+    session->pending_local_max_concurrent_stream;
+  item->aux_data.settings.pending_max_header_list_size =
+    session->pending_max_header_list_size;
+  item->aux_data.settings.pending_enable_push = session->pending_enable_push;
+  item->aux_data.settings.pending_enable_connect_protocol =
+    session->pending_enable_connect_protocol;
+  item->aux_data.settings.pending_no_rfc7540_priorities =
+    session->pending_no_rfc7540_priorities;
 
   frame = &item->frame;
 

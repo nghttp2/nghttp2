@@ -345,7 +345,7 @@ int nghttp2_submit_window_update(nghttp2_session *session, uint8_t flags,
     }
 
     return nghttp2_session_add_window_update(session, 0, stream_id,
-                                             window_size_increment);
+                                             window_size_increment, recv_size);
   }
 
   if (!increase) {
@@ -398,7 +398,7 @@ int nghttp2_session_set_local_window_size(nghttp2_session *session,
 
     if (window_size_increment > 0) {
       return nghttp2_session_add_window_update(session, 0, stream_id,
-                                               window_size_increment);
+                                               window_size_increment, 0);
     }
 
     return nghttp2_session_update_recv_connection_window_size(session, 0);
@@ -439,7 +439,7 @@ int nghttp2_session_set_local_window_size(nghttp2_session *session,
 
     if (window_size_increment > 0) {
       return nghttp2_session_add_window_update(session, 0, stream_id,
-                                               window_size_increment);
+                                               window_size_increment, 0);
     }
 
     return nghttp2_session_update_recv_stream_window_size(session, stream, 0,
