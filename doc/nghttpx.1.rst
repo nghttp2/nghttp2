@@ -76,7 +76,8 @@ Connections
     host    pattern    "\*.nghttp2.org"    matches    against
     "www.nghttp2.org"  and  "git.ngttp2.org", but  does  not
     match  against  "nghttp2.org".   The exact  hosts  match
-    takes precedence over the wildcard hosts match.
+    takes   precedence  over   the  wildcard   hosts  match.
+    Specifying just "\*" is not allowed.
 
     If path  part ends with  "\*", it is treated  as wildcard
     path.  The  wildcard path  behaves differently  from the
@@ -97,9 +98,10 @@ Connections
     When doing  a match, nghttpx made  some normalization to
     pattern, request host and path.  For host part, they are
     converted to lower case.  For path part, percent-encoded
-    unreserved characters  defined in RFC 3986  are decoded,
-    and any  dot-segments (".."  and ".")   are resolved and
-    removed.
+    unreserved characters  defined in RFC 3986,  ':' and '@'
+    are decoded, the  stray '%', which is not  followed by 2
+    hexadecimal  digits,   is  encoded   as  %25,   and  any
+    dot-segments (".."  and ".")  are resolved and removed.
 
     For   example,   :option:`-b`\'127.0.0.1,8080;nghttp2.org/httpbin/'
     matches the  request host "nghttp2.org" and  the request
@@ -561,8 +563,8 @@ Timeout
 
 .. option:: --frontend-stream-read-timeout=<DURATION>
 
-    Specify read  timeout for  HTTP/2 and HTTP/3  streams in
-    the frontend connection.  0 means no timeout.
+    Specify  read  timeout  for HTTP/1,  HTTP/2  and  HTTP/3
+    streams in the frontend connection.  0 means no timeout.
 
     Default: ``0``
 
@@ -1244,10 +1246,11 @@ Logging
       request.  "-" if backend host is not available.
     * $method: HTTP method
     * $path:  Request  path  including query.   For  CONNECT
-      request, authority is recorded.
+      request (other than extended  CONNECT described in RFC
+      8441), authority is recorded.
     * $path_without_query:  $path   up  to  the   first  '?'
-      character.    For   CONNECT  request,   authority   is
-      recorded.
+      character.  For  CONNECT request (other  than extended
+      CONNECT described in RFC 8441), authority is recorded.
     * $protocol_version:   HTTP  version   (e.g.,  HTTP/1.1,
       HTTP/2)
 
@@ -1411,11 +1414,11 @@ HTTP
 .. option:: --request-header-field-buffer=<SIZE>
 
     Set maximum buffer size for incoming HTTP request header
-    field list.  This is the sum of header name and value in
-    bytes.   If  trailer  fields  exist,  they  are  counted
-    towards this number.
+    field list.   This is the  sum of header name  and value
+    with 32 bytes  as overhead in bytes.   If trailer fields
+    exist, they are counted towards this number.
 
-    Default: ``64K``
+    Default: ``68736``
 
 .. option:: --max-request-header-fields=<N>
 
@@ -1429,10 +1432,10 @@ HTTP
 
     Set  maximum  buffer  size for  incoming  HTTP  response
     header field list.   This is the sum of  header name and
-    value  in  bytes.  If  trailer  fields  exist, they  are
-    counted towards this number.
+    value with  32 bytes as  overhead in bytes.   If trailer
+    fields exist, they are counted towards this number.
 
-    Default: ``64K``
+    Default: ``81536``
 
 .. option:: --max-response-header-fields=<N>
 
@@ -2191,10 +2194,11 @@ respectively.
 
     .. rb:attr_accessor:: method
 
-        HTTP method.  On assignment, copy of given value is assigned.
-        We don't accept arbitrary method name.  We will document them
+        HTTP method.  On assignment, copy  of given value is assigned.
+        We don't accept arbitrary method  name.  We will document them
         later, but well known methods, like GET, PUT and POST, are all
-        supported.
+        supported.  Changing method from or  to CONNECT or HEAD is not
+        allowed, and raises an error.
 
     .. rb:attr_accessor:: authority
 

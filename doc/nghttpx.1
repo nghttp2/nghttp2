@@ -1,5 +1,5 @@
 .\" Man page generated from reStructuredText
-.\" by the Docutils 0.22.4 manpage writer.
+.\" by the Docutils 0.23.2 manpage writer.
 .
 .
 .nr rst2man-indent-level 0
@@ -28,7 +28,7 @@ level margin: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .\" new: \\n[rst2man-indent\\n[rst2man-indent-level]]
 .in \\n[rst2man-indent\\n[rst2man-indent-level]]u
 ..
-.TH "NGHTTPX" "1" "Nov 02, 2026" "1.71.0" "nghttp2"
+.TH "NGHTTPX" "1" "Dec 21, 2026" "1.72.0" "nghttp2"
 .SH NAME
 nghttpx \- HTTP/2 proxy
 .SH SYNOPSIS
@@ -94,7 +94,8 @@ The \(dq*\(dq must match at least one character.  For example,
 host    pattern    \(dq*.nghttp2.org\(dq    matches    against
 \(dqwww.nghttp2.org\(dq  and  \(dqgit.ngttp2.org\(dq, but  does  not
 match  against  \(dqnghttp2.org\(dq.   The exact  hosts  match
-takes precedence over the wildcard hosts match.
+takes   precedence  over   the  wildcard   hosts  match.
+Specifying just \(dq*\(dq is not allowed.
 .sp
 If path  part ends with  \(dq*\(dq, it is treated  as wildcard
 path.  The  wildcard path  behaves differently  from the
@@ -115,9 +116,10 @@ pattern).  The catch\-all backend must be given.
 When doing  a match, nghttpx made  some normalization to
 pattern, request host and path.  For host part, they are
 converted to lower case.  For path part, percent\-encoded
-unreserved characters  defined in RFC 3986  are decoded,
-and any  dot\-segments (\(dq..\(dq  and \(dq.\(dq)   are resolved and
-removed.
+unreserved characters  defined in RFC 3986,  \(aq:\(aq and \(aq@\(aq
+are decoded, the  stray \(aq%\(aq, which is not  followed by 2
+hexadecimal  digits,   is  encoded   as  %25,   and  any
+dot\-segments (\(dq..\(dq  and \(dq.\(dq)  are resolved and removed.
 .sp
 For   example,   \fB\-b\fP\(aq127.0.0.1,8080;nghttp2.org/httpbin/\(aq
 matches the  request host \(dqnghttp2.org\(dq and  the request
@@ -600,8 +602,8 @@ Default: \fB1m\fP
 .INDENT 0.0
 .TP
 .B \-\-frontend\-stream\-read\-timeout=<DURATION>
-Specify read  timeout for  HTTP/2 and HTTP/3  streams in
-the frontend connection.  0 means no timeout.
+Specify  read  timeout  for HTTP/1,  HTTP/2  and  HTTP/3
+streams in the frontend connection.  0 means no timeout.
 .sp
 Default: \fB0\fP
 .UNINDENT
@@ -1370,11 +1372,12 @@ request.  \(dq\-\(dq if backend host is not available.
 $method: HTTP method
 .IP \(bu 2
 $path:  Request  path  including query.   For  CONNECT
-request, authority is recorded.
+request (other than extended  CONNECT described in RFC
+8441), authority is recorded.
 .IP \(bu 2
 $path_without_query:  $path   up  to  the   first  \(aq?\(aq
-character.    For   CONNECT  request,   authority   is
-recorded.
+character.  For  CONNECT request (other  than extended
+CONNECT described in RFC 8441), authority is recorded.
 .IP \(bu 2
 $protocol_version:   HTTP  version   (e.g.,  HTTP/1.1,
 HTTP/2)
@@ -1557,11 +1560,11 @@ Example: \fB\-\-add\-response\-header\fP=\(dqfoo: bar\(dq
 .TP
 .B \-\-request\-header\-field\-buffer=<SIZE>
 Set maximum buffer size for incoming HTTP request header
-field list.  This is the sum of header name and value in
-bytes.   If  trailer  fields  exist,  they  are  counted
-towards this number.
+field list.   This is the  sum of header name  and value
+with 32 bytes  as overhead in bytes.   If trailer fields
+exist, they are counted towards this number.
 .sp
-Default: \fB64K\fP
+Default: \fB68736\fP
 .UNINDENT
 .INDENT 0.0
 .TP
@@ -1577,10 +1580,10 @@ Default: \fB100\fP
 .B \-\-response\-header\-field\-buffer=<SIZE>
 Set  maximum  buffer  size for  incoming  HTTP  response
 header field list.   This is the sum of  header name and
-value  in  bytes.  If  trailer  fields  exist, they  are
-counted towards this number.
+value with  32 bytes as  overhead in bytes.   If trailer
+fields exist, they are counted towards this number.
 .sp
-Default: \fB64K\fP
+Default: \fB81536\fP
 .UNINDENT
 .INDENT 0.0
 .TP
@@ -2393,10 +2396,11 @@ Return HTTP minor version.
 .INDENT 7.0
 .TP
 .B attribute [R/W] method
-HTTP method.  On assignment, copy of given value is assigned.
-We don\(aqt accept arbitrary method name.  We will document them
+HTTP method.  On assignment, copy  of given value is assigned.
+We don\(aqt accept arbitrary method  name.  We will document them
 later, but well known methods, like GET, PUT and POST, are all
-supported.
+supported.  Changing method from or  to CONNECT or HEAD is not
+allowed, and raises an error.
 .UNINDENT
 .INDENT 7.0
 .TP
