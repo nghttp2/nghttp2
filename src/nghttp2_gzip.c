@@ -25,6 +25,7 @@
 #include "nghttp2_gzip.h"
 
 #include <assert.h>
+#include <limits.h>
 
 int nghttp2_gzip_inflate_new(nghttp2_gzip **inflater_ptr) {
   int rv;
@@ -35,6 +36,7 @@ int nghttp2_gzip_inflate_new(nghttp2_gzip **inflater_ptr) {
   rv = inflateInit2(&(*inflater_ptr)->zst, 47);
   if (rv != Z_OK) {
     free(*inflater_ptr);
+    *inflater_ptr = NULL;
     return -1;
   }
   return 0;
@@ -51,18 +53,27 @@ int nghttp2_gzip_inflate(nghttp2_gzip *inflater, uint8_t *out,
                          size_t *outlen_ptr, const uint8_t *in,
                          size_t *inlen_ptr) {
   int rv;
+  unsigned int avail_in;
+  unsigned int avail_out;
   if (inflater->finished) {
     return -1;
   }
-  inflater->zst.avail_in = (unsigned int)*inlen_ptr;
+#if SIZE_MAX > UINT_MAX
+  avail_in = *inlen_ptr > UINT_MAX ? UINT_MAX : (unsigned int)*inlen_ptr;
+  avail_out = *outlen_ptr > UINT_MAX ? UINT_MAX : (unsigned int)*outlen_ptr;
+#else
+  avail_in = (unsigned int)*inlen_ptr;
+  avail_out = (unsigned int)*outlen_ptr;
+#endif
+  inflater->zst.avail_in = avail_in;
   inflater->zst.next_in = (unsigned char *)in;
-  inflater->zst.avail_out = (unsigned int)*outlen_ptr;
+  inflater->zst.avail_out = avail_out;
   inflater->zst.next_out = out;
 
   rv = inflate(&inflater->zst, Z_NO_FLUSH);
 
-  *inlen_ptr -= inflater->zst.avail_in;
-  *outlen_ptr -= inflater->zst.avail_out;
+  *inlen_ptr = avail_in - inflater->zst.avail_in;
+  *outlen_ptr = avail_out - inflater->zst.avail_out;
   switch (rv) {
   case Z_STREAM_END:
     inflater->finished = 1;
@@ -78,7 +89,7 @@ int nghttp2_gzip_inflate(nghttp2_gzip *inflater, uint8_t *out,
   default:
     assert(0);
     /* We need this for some compilers */
-    return 0;
+    return -1;
   }
 }
 

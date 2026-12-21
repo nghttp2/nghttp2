@@ -26,6 +26,8 @@
 
 #include <stdio.h>
 #include <assert.h>
+#include <limits.h>
+#include <stdint.h>
 
 #include "munit.h"
 
@@ -35,6 +37,7 @@
 
 static const MunitTest tests[] = {
   munit_void_test(test_nghttp2_gzip_inflate),
+  munit_void_test(test_nghttp2_gzip_inflate_large_len),
   munit_test_end(),
 };
 
@@ -57,6 +60,26 @@ static size_t deflate_data(uint8_t *out, size_t outlen, const uint8_t *in,
   zst.next_out = out;
   rv = deflate(&zst, Z_SYNC_FLUSH);
   assert_int(Z_OK, ==, rv);
+
+  deflateEnd(&zst);
+
+  return outlen - zst.avail_out;
+}
+
+static size_t deflate_data_finish(uint8_t *out, size_t outlen,
+                                  const uint8_t *in, size_t inlen) {
+  int rv;
+  z_stream zst = {0};
+
+  rv = deflateInit(&zst, Z_DEFAULT_COMPRESSION);
+  assert_int(Z_OK, ==, rv);
+
+  zst.avail_in = (unsigned int)inlen;
+  zst.next_in = (uint8_t *)in;
+  zst.avail_out = (unsigned int)outlen;
+  zst.next_out = out;
+  rv = deflate(&zst, Z_FINISH);
+  assert_int(Z_STREAM_END, ==, rv);
 
   deflateEnd(&zst);
 
@@ -116,6 +139,41 @@ void test_nghttp2_gzip_inflate(void) {
 
   inlen -= inproclen;
   assert_size(0, ==, inlen);
+
+  nghttp2_gzip_inflate_del(inflater);
+}
+
+void test_nghttp2_gzip_inflate_large_len(void) {
+  nghttp2_gzip *inflater;
+  uint8_t in[4096], out[4096];
+  size_t inlen;
+  size_t inproclen, outproclen;
+
+  inlen = deflate_data_finish(in, sizeof(in), (const uint8_t *)input,
+                              sizeof(input) - 1);
+
+  assert_int(0, ==, nghttp2_gzip_inflate_new(&inflater));
+
+#if SIZE_MAX > UINT_MAX
+  inproclen = (size_t)UINT_MAX + 1 + inlen;
+  outproclen = (size_t)UINT_MAX + 1 + sizeof(out);
+#else
+  inproclen = inlen;
+  outproclen = sizeof(out);
+#endif
+
+  assert_int(0, ==,
+             nghttp2_gzip_inflate(inflater, out, &outproclen, in, &inproclen));
+  assert_int(0, !=, nghttp2_gzip_inflate_finished(inflater));
+  assert_size(inlen, ==, inproclen);
+  assert_size(sizeof(input) - 1, ==, outproclen);
+  assert_memory_equal(outproclen, input, out);
+
+  /* Subsequent inflate call on a finished stream must fail */
+  inproclen = inlen;
+  outproclen = sizeof(out);
+  assert_int(-1, ==,
+             nghttp2_gzip_inflate(inflater, out, &outproclen, in, &inproclen));
 
   nghttp2_gzip_inflate_del(inflater);
 }
