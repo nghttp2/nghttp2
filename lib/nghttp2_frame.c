@@ -779,10 +779,19 @@ int nghttp2_frame_unpack_altsvc_payload2(nghttp2_extension *frame,
   size_t origin_len;
 
   if (payloadlen < 2) {
-    return NGHTTP2_FRAME_SIZE_ERROR;
+    return NGHTTP2_ERR_FRAME_SIZE_ERROR;
   }
 
   origin_len = nghttp2_get_uint16(payload);
+
+  if (origin_len > payloadlen - 2) {
+    return NGHTTP2_ERR_FRAME_SIZE_ERROR;
+  }
+
+  if (payloadlen == 2) {
+    nghttp2_frame_unpack_altsvc_payload(frame, 0, NULL, 0);
+    return 0;
+  }
 
   buf = nghttp2_mem_malloc(mem, payloadlen - 2);
   if (!buf) {
