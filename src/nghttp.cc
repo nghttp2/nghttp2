@@ -2761,7 +2761,7 @@ int main(int argc, char **argv) {
     case 'H': {
       char *header = optarg;
       // Skip first possible ':' in the header name
-      auto name_end = strchr(optarg + 1, ':');
+      auto name_end = *header ? strchr(header + 1, ':') : nullptr;
       if (!name_end || (header[0] == ':' && header + 1 == name_end)) {
         std::println(stderr, "-H: invalid header: {}", optarg);
         exit(EXIT_FAILURE);
