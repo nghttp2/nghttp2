@@ -345,6 +345,9 @@ check_include_file("sys/time.h"     HAVE_SYS_TIME_H)
 check_include_file("syslog.h"       HAVE_SYSLOG_H)
 check_include_file("unistd.h"       HAVE_UNISTD_H)
 check_include_file("windows.h"      HAVE_WINDOWS_H)
+check_include_file("sys/endian.h"   HAVE_SYS_ENDIAN_H)
+check_include_file("endian.h"       HAVE_ENDIAN_H)
+check_include_file("byteswap.h"     HAVE_BYTESWAP_H)
 
 include(CheckTypeSize)
 # Checks for typedefs, structures, and compiler characteristics.
@@ -396,6 +399,18 @@ if(NOT HAVE_DECL_INITGROUPS AND HAVE_UNISTD_H)
 endif()
 
 check_symbol_exists(CLOCK_MONOTONIC "time.h" HAVE_DECL_CLOCK_MONOTONIC)
+
+if(HAVE_ENDIAN_H)
+  check_symbol_exists(be64toh "endian.h" HAVE_DECL_BE64TOH)
+endif()
+if(NOT HAVE_DECL_BE64TOH AND HAVE_SYS_ENDIAN_H)
+  check_symbol_exists(be64toh "sys/endian.h" HAVE_DECL_BE64TOH)
+endif()
+
+check_symbol_exists(bswap_64 "byteswap.h" HAVE_DECL_BSWAP_64)
+
+include(TestBigEndian)
+test_big_endian(WORDS_BIGENDIAN)
 
 set(WARNCFLAGS)
 set(WARNCXXFLAGS)

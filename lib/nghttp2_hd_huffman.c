@@ -108,12 +108,12 @@ void nghttp2_hd_huff_decode_context_init(nghttp2_hd_huff_decode_context *ctx) {
   ctx->flags = NGHTTP2_HUFF_ACCEPTED;
 }
 
-nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
-                                     nghttp2_buf *buf, const uint8_t *src,
-                                     size_t srclen, int final) {
-  const uint8_t *end = src + srclen;
+static nghttp2_ssize hd_huff_decode_fsm(nghttp2_hd_huff_decode_context *ctx,
+                                        nghttp2_buf *buf, const uint8_t *src,
+                                        const uint8_t *end, int final) {
   nghttp2_huff_decode t = {ctx->fstate, ctx->flags, 0};
   uint8_t c;
+  size_t srclen = (size_t)(end - src);
 
   /* We use the decoding algorithm described in
       - http://graphics.ics.uci.edu/pub/Prefix.pdf [!!! NO LONGER VALID !!!]
@@ -144,4 +144,136 @@ nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
 
 int nghttp2_hd_huff_decode_failure_state(nghttp2_hd_huff_decode_context *ctx) {
   return ctx->fstate == 0x100;
+}
+
+static uint64_t load_uint64be(const uint8_t *src) {
+  uint64_t dest;
+
+  memcpy(&dest, src, sizeof(dest));
+
+  return nghttp2_ntohl64(dest);
+}
+
+static size_t hpack_huffman_twlv_decode_long(uint32_t bits, uint8_t *psym) {
+  size_t i;
+  const nghttp2_hpack_huffman_twlv_long_code *l;
+
+  for (i = 0; i < 14; ++i) {
+    l = &hpack_huffman_twlv_long_code_table[i];
+
+    if (bits <= l->limit) {
+      *psym = hpack_huffman_twlv_long_code_syms[l->idx + ((bits - l->base) >>
+                                                          (32 - l->nbits))];
+      return l->nbits;
+    }
+  }
+
+  /* EOS */
+  return 0;
+}
+
+nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
+                                     nghttp2_buf *buf, const uint8_t *src,
+                                     size_t srclen, int fin) {
+  uint64_t bits;
+  size_t nbits;
+  size_t i;
+  const uint8_t *end = src + srclen;
+  const nghttp2_hpack_huffman_twlv_node *ent;
+  const nghttp2_hpack_huffman_twlv_seed *seed;
+  uint8_t *p = buf->last;
+  uint8_t sym;
+  size_t nbread;
+  nghttp2_huff_decode t;
+  /* FSM state after r bits, indexed by (1 << r) | bits.  The first
+     index is just the filler and not used. */
+  static const uint8_t start[] = {
+    0, 0, 1, 22, 2, 9, 23, 40, 3, 6, 10, 15, 24, 31, 41, 56,
+  };
+  uint8_t c, r;
+  size_t idx;
+  nghttp2_ssize nwrite;
+
+  if (srclen < 8 || ctx->fstate == 0x100U) {
+    return hd_huff_decode_fsm(ctx, buf, src, end, fin);
+  }
+
+  seed = &hpack_huffman_twlv_seed_table[ctx->fstate];
+  bits = (uint64_t)seed->code << 32;
+  nbits = seed->nbits;
+
+  for (; end - src >= 8;) {
+    bits |= load_uint64be(src) >> nbits;
+    src += (63 - nbits) >> 3;
+    nbits |= 56;
+
+    for (i = 0; i < 4; ++i) {
+      ent = &hpack_huffman_twlv_table[bits >> 52];
+      if (ent->n == 0) {
+        goto long_code;
+      }
+
+      memcpy(p, ent->syms, 2);
+      p += ent->n;
+      bits <<= ent->nbits;
+      nbits -= ent->nbits;
+    }
+
+    continue;
+
+  long_code:
+    if (nbits < 30) {
+      continue;
+    }
+
+    nbread = hpack_huffman_twlv_decode_long((uint32_t)(bits >> 32), &sym);
+    if (nbread == 0) {
+      ctx->fstate = 0x100U;
+      return NGHTTP2_ERR_HEADER_COMP;
+    }
+
+    *p++ = sym;
+    bits <<= nbread;
+    nbits -= nbread;
+  }
+
+  src -= nbits >> 3;
+  nbits &= 7;
+
+  *ctx = (nghttp2_hd_huff_decode_context){
+    .flags = NGHTTP2_HUFF_ACCEPTED,
+  };
+
+  if (nbits) {
+    c = (uint8_t)(src[-1] & ((1U << nbits) - 1));
+    r = nbits & 3;
+    idx = (1U << r) | (size_t)(c >> (nbits - r));
+
+    ctx->fstate = start[idx];
+    /* accepted if all r bits are 1, or r == 0 */
+    ctx->flags = (idx & (idx + 1)) == 0 ? NGHTTP2_HUFF_ACCEPTED : 0;
+
+    /* If we have unread 4 bits or more, do FSM decode */
+    if (nbits & 4) {
+      t = huff_decode_table[ctx->fstate][c & 0xFU];
+      if (t.flags & NGHTTP2_HUFF_SYM) {
+        *p++ = t.sym;
+      }
+
+      ctx->fstate = t.fstate;
+      ctx->flags = t.flags;
+    }
+  } else if (src == end) {
+    buf->last = p;
+    return (nghttp2_ssize)srclen;
+  }
+
+  buf->last = p;
+
+  nwrite = hd_huff_decode_fsm(ctx, buf, src, end, fin);
+  if (nwrite < 0) {
+    return nwrite;
+  }
+
+  return (nghttp2_ssize)srclen;
 }

@@ -37,7 +37,46 @@
 #  include <netinet/in.h>
 #endif /* defined(HAVE_NETINET_IN_H) */
 
+#ifdef HAVE_BYTESWAP_H
+#  include <byteswap.h>
+#endif /* defined(HAVE_BYTESWAP_H) */
+
+#ifdef HAVE_ENDIAN_H
+#  include <endian.h>
+#endif /* defined(HAVE_ENDIAN_H) */
+
+#ifdef HAVE_SYS_ENDIAN_H
+#  include <sys/endian.h>
+#endif /* defined(HAVE_SYS_ENDIAN_H) */
+
+#ifdef __APPLE__
+#  include <libkern/OSByteOrder.h>
+#endif /* defined(__APPLE__) */
+
 #include <nghttp2/nghttp2.h>
+
+#if HAVE_DECL_BE64TOH
+#  define nghttp2_ntohl64(N) be64toh(N)
+#  define nghttp2_htonl64(N) htobe64(N)
+#else /* !HAVE_DECL_BE64TOH */
+#  ifdef WORDS_BIGENDIAN
+#    define nghttp2_ntohl64(N) (N)
+#    define nghttp2_htonl64(N) (N)
+#  else /* !defined(WORDS_BIGENDIAN) */
+#    if HAVE_DECL_BSWAP_64
+#      define nghttp2_bswap64(N) bswap_64(N)
+#    elif defined(WIN32)
+#      define nghttp2_bswap64(N) _byteswap_uint64(N)
+#    elif defined(__APPLE__)
+#      define nghttp2_bswap64(N) OSSwapInt64(N)
+#    else /* !(HAVE_DECL_BSWAP_64 || defined(WIN32) || defined(__APPLE__)) */
+#      define nghttp2_bswap64(N)                                               \
+        ((uint64_t)(ntohl((uint32_t)(N))) << 32 | ntohl((uint32_t)((N) >> 32)))
+#    endif /* !(HAVE_DECL_BSWAP_64 || defined(WIN32) || defined(__APPLE__)) */
+#    define nghttp2_ntohl64(N) nghttp2_bswap64(N)
+#    define nghttp2_htonl64(N) nghttp2_bswap64(N)
+#  endif /* !defined(WORDS_BIGENDIAN) */
+#endif   /* !HAVE_DECL_BE64TOH */
 
 #ifdef WIN32
 /* Windows requires ws2_32 library for ntonl family of functions.

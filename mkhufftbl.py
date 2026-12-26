@@ -396,6 +396,131 @@ def huffman_tree_print_transition_table(ctx):
 
     print('},')
 
+def print_twlv_table(sym_tbl):
+    code2sym = {}
+    for i, v in enumerate(sym_tbl):
+        if 12 >= v[0]:
+            code2sym[(int(v[1], 16), v[0])] = i
+
+    for i in range(4096):
+        ent = None
+
+        for nbits in [5, 6, 7]:
+            code = i >> (12 - nbits)
+
+            if (code, nbits) not in code2sym:
+                continue
+
+            sym = code2sym[(code, nbits)]
+
+            for next_nbits in [5, 6, 7]:
+                if nbits + next_nbits > 12:
+                    continue
+
+                next_code = (i >> (12 - nbits - next_nbits)) & ((1 << next_nbits) - 1)
+
+                if (next_code, next_nbits) not in code2sym:
+                    continue
+
+                next_sym = code2sym[(next_code, next_nbits)]
+                ent = (nbits + next_nbits, [sym, next_sym])
+
+                break
+
+            if ent is not None:
+                break
+
+        if ent is None:
+            for nbits in range(5, 13):
+                code = i >> (12 - nbits)
+                if (code, nbits) not in code2sym:
+                    continue
+
+                sym = code2sym[(code, nbits)]
+                ent = (nbits, [sym])
+
+                break
+
+        if ent is None:
+            ent = (0, [])
+
+        if len(ent[1]) == 0:
+            sym1 = 0
+            sym2 = 0
+        elif len(ent[1]) == 1:
+            sym1 = ent[1][0]
+            sym2 = 0
+        else:
+            sym1 = ent[1][0]
+            sym2 = ent[1][1]
+
+        print("{{{{0x{:02X}, 0x{:02X}}}, {}, {}}},".format(sym1, sym2, len(ent[1]), ent[0]))
+
+def print_twlv_long_code_table(sym_tbl):
+    r = []
+
+    for i, v in enumerate(sym_tbl):
+        if v[0] <= 12:
+            continue
+
+        code = int(v[1], 16)
+        r.append((v[0], code, i))
+
+    r.sort()
+
+    nbits = 0
+    ent = None
+    offset = 0
+    long_syms = []
+
+    for i, v in enumerate(r):
+        if v[0] != nbits or v[2] == 256:
+            if ent is not None:
+                base = ent[0] << (32 - nbits)
+                limit = ent[1] << (32 - nbits) | ((1 << (32 - nbits)) - 1)
+                print('''{{0x{:08X}, 0x{:08X}, {}, {}}},'''.format(
+                    base, limit, nbits, offset))
+
+                offset = i
+                long_syms.extend(ent[2])
+
+            nbits = v[0]
+            ent = (v[1], v[1], [v[2]])
+
+            continue
+
+        ent = (ent[0], v[1], [*ent[2], v[2]])
+
+    return long_syms
+
+def print_twlv_seed_table(node, path, nbits):
+    if node.term is not None:
+        return
+
+    print('''{{0x{:08x}, {}}},'''.format(path << (32 - nbits), nbits))
+
+    print_twlv_seed_table(node.left, path << 1, nbits + 1)
+    print_twlv_seed_table(node.right, path << 1 | 1, nbits + 1)
+
+def _twlv_start_table(node, nbits):
+    res = [(nbits, node.id)]
+
+    if nbits < 3:
+        res.extend(_twlv_start_table(node.left, nbits + 1))
+        res.extend(_twlv_start_table(node.right, nbits + 1))
+
+    return res
+
+def print_twlv_start_table(node):
+    res = _twlv_start_table(node, 0)
+
+    res.sort()
+
+    sys.stdout.write('0, ')
+
+    for _, id in res:
+        sys.stdout.write('{}, '.format(id))
+
 if __name__ == '__main__':
     ctx = Context()
     symbol_tbl = [(None, 0) for i in range(257)]
@@ -452,4 +577,60 @@ typedef struct {
     print('''\
 const nghttp2_huff_decode huff_decode_table[][16] = {''')
     huffman_tree_print_transition_table(ctx)
+    print('};')
+    print()
+
+    print('''\
+typedef struct {
+    uint8_t syms[2];
+    uint8_t n;
+    uint8_t nbits;
+} nghttp2_hpack_huffman_twlv_node;
+''')
+    print('''\
+const nghttp2_hpack_huffman_twlv_node hpack_huffman_twlv_table[] = {''')
+    print_twlv_table(symbol_tbl)
+    print('};')
+    print()
+
+    print('''\
+typedef struct {
+    uint32_t base;
+    uint32_t limit;
+    uint8_t nbits;
+    uint8_t idx;
+} nghttp2_hpack_huffman_twlv_long_code;
+''')
+
+    print('''\
+const nghttp2_hpack_huffman_twlv_long_code hpack_huffman_twlv_long_code_table[] = {''')
+    twlv_long_syms = print_twlv_long_code_table(symbol_tbl)
+    print('};')
+    print()
+
+    print('''\
+const uint8_t hpack_huffman_twlv_long_code_syms[] = {''')
+    for sym in twlv_long_syms:
+        sys.stdout.write("0x{:02X}, ".format(sym))
+    print()
+    print('};')
+    print()
+
+    print('''\
+typedef struct {
+    uint32_t code;
+    uint8_t nbits;
+} nghttp2_hpack_huffman_twlv_seed;
+''')
+
+    print('''\
+const nghttp2_hpack_huffman_twlv_seed hpack_huffman_twlv_seed_table[] = {''')
+    print_twlv_seed_table(ctx.root, 0, 0)
+    print('};')
+    print()
+
+    print('''\
+static const uint8_t start[] = {''')
+    print_twlv_start_table(ctx.root)
+    print()
     print('};')
