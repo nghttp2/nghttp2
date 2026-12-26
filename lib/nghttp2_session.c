@@ -1315,6 +1315,38 @@ nghttp2_stream *nghttp2_session_open_stream(nghttp2_session *session,
   return stream;
 }
 
+static void session_move_ob_syn_item_to_reg(nghttp2_session *session,
+                                          nghttp2_outbound_item *target) {
+  nghttp2_outbound_item *prev;
+  nghttp2_outbound_item *item;
+
+  for (prev = NULL, item = session->ob_syn.head; item;
+       prev = item, item = item->qnext) {
+    if (item == target) {
+      nghttp2_outbound_queue_remove(&session->ob_syn, prev, item);
+      nghttp2_outbound_queue_push(&session->ob_reg, item);
+      return;
+    }
+  }
+}
+
+static void session_move_ob_syn_to_reg_on_goaway(nghttp2_session *session) {
+  nghttp2_outbound_item *prev;
+  nghttp2_outbound_item *item;
+  nghttp2_outbound_item *next;
+
+  for (prev = NULL, item = session->ob_syn.head; item; item = next) {
+    next = item->qnext;
+    if (!session->server ||
+        item->frame.hd.stream_id > session->remote_last_stream_id) {
+      nghttp2_outbound_queue_remove(&session->ob_syn, prev, item);
+      nghttp2_outbound_queue_push(&session->ob_reg, item);
+    } else {
+      prev = item;
+    }
+  }
+}
+
 int nghttp2_session_close_stream(nghttp2_session *session, int32_t stream_id,
                                  uint32_t error_code) {
   nghttp2_stream *stream;
@@ -1358,6 +1390,13 @@ int nghttp2_session_close_stream(nghttp2_session *session, int32_t stream_id,
     if (!item->queued && item != session->aob.item) {
       nghttp2_outbound_item_free(item, mem);
       nghttp2_mem_free(mem, item);
+    } else if (item->queued && session->server &&
+               (stream->flags & NGHTTP2_STREAM_FLAG_PUSH)) {
+      /* Push response HEADERS in ob_syn cannot be popped while
+         SETTINGS_MAX_CONCURRENT_STREAMS is reached.  Move it to ob_reg
+         so it is disposed of and on_frame_not_send_callback is called
+         without waiting for a stream slot. */
+      session_move_ob_syn_item_to_reg(session, item);
     }
   }
 
@@ -4940,6 +4979,8 @@ int nghttp2_session_on_goaway_received(nghttp2_session *session,
   session->goaway_flags |= NGHTTP2_GOAWAY_RECV;
 
   session->remote_last_stream_id = frame->goaway.last_stream_id;
+
+  session_move_ob_syn_to_reg_on_goaway(session);
 
   rv = session_call_on_frame_received(session, frame);
 
