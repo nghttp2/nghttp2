@@ -980,6 +980,8 @@ AM_CONDITIONAL([ENABLE_FAILMALLOC], [ test "x${enable_failmalloc}" = "xyes" ])
 AC_HEADER_ASSERT
 AC_CHECK_HEADERS([ \
   arpa/inet.h \
+  byteswap.h \
+  endian.h \
   fcntl.h \
   inttypes.h \
   limits.h \
@@ -991,6 +993,7 @@ AC_CHECK_HEADERS([ \
   stdint.h \
   stdlib.h \
   string.h \
+  sys/endian.h \
   sys/socket.h \
   sys/time.h \
   syslog.h \
@@ -1119,6 +1122,19 @@ AC_CHECK_DECLS([initgroups], [], [], [[
 
 AC_CHECK_DECLS([CLOCK_MONOTONIC], [], [], [[
 #include <time.h>
+]])
+
+AC_CHECK_DECLS([be64toh], [], [], [[
+#ifdef HAVE_ENDIAN_H
+#  include <endian.h>
+#endif
+#ifdef HAVE_SYS_ENDIAN_H
+#  include <sys/endian.h>
+#endif
+]])
+
+AC_CHECK_DECLS([bswap_64], [], [], [[
+#include <byteswap.h>
 ]])
 
 save_CFLAGS=$CFLAGS
