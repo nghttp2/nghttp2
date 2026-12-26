@@ -549,6 +549,37 @@ void test_nghttp2_frame_pack_altsvc(void) {
   assert_size(0, ==, oaltsvc.field_value_len);
   assert_null(oaltsvc.field_value);
 
+
+  /* Truncated ALTSVC payload (< 2 bytes) */
+  {
+    const uint8_t short_payload[1] = {0};
+    rv = nghttp2_frame_unpack_altsvc_payload2(&oframe, short_payload,
+                                              sizeof(short_payload), mem);
+    assert_int(NGHTTP2_ERR_FRAME_SIZE_ERROR, ==, rv);
+  }
+
+  /* origin_len exceeding remaining payload */
+  {
+    const uint8_t bad_origin[4] = {0x00, 0x10, 'a', 'b'};
+    rv = nghttp2_frame_unpack_altsvc_payload2(&oframe, bad_origin,
+                                              sizeof(bad_origin), mem);
+    assert_int(NGHTTP2_ERR_FRAME_SIZE_ERROR, ==, rv);
+  }
+
+  /* Empty ALTSVC payload (2 bytes, origin_len == 0) */
+  {
+    const uint8_t empty_payload[2] = {0x00, 0x00};
+    memset(&oaltsvc, 0xff, sizeof(oaltsvc));
+    rv = nghttp2_frame_unpack_altsvc_payload2(&oframe, empty_payload,
+                                              sizeof(empty_payload), mem);
+    assert_int(0, ==, rv);
+    assert_size(0, ==, oaltsvc.origin_len);
+    assert_null(oaltsvc.origin);
+    assert_size(0, ==, oaltsvc.field_value_len);
+    assert_null(oaltsvc.field_value);
+    nghttp2_frame_altsvc_free(&oframe, mem);
+  }
+
   nghttp2_bufs_free(&bufs);
 }
 
