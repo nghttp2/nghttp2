@@ -54,9 +54,11 @@ typedef struct {
 typedef nghttp2_huff_decode huff_decode_table_type[16];
 
 typedef struct {
-  /* fstate is the current huffman decoding state. */
-  uint16_t fstate;
-  uint8_t flags;
+  /* bits contains the input bits that are not decoded yet, aligned to
+     MSB.  The bits after the first nbits bits are all 0. */
+  uint64_t bits;
+  /* nbits is the number of bits in bits.  It is at most 63. */
+  size_t nbits;
 } nghttp2_hd_huff_decode_context;
 
 typedef struct {
@@ -103,15 +105,5 @@ extern const nghttp2_hpack_huffman_twlv_long_code
   hpack_huffman_twlv_long_code_table[];
 
 extern const uint8_t hpack_huffman_twlv_long_code_syms[];
-
-typedef struct {
-  /* code is the code carried over from the earlier FSM decoding
-     context. */
-  uint32_t code;
-  /* nbits is the number of bits in code. */
-  uint8_t nbits;
-} nghttp2_hpack_huffman_twlv_seed;
-
-extern const nghttp2_hpack_huffman_twlv_seed hpack_huffman_twlv_seed_table[];
 
 #endif /* !defined(NGHTTP2_HD_HUFFMAN_H) */

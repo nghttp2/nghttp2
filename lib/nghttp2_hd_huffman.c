@@ -30,6 +30,7 @@
 
 #include "nghttp2_hd.h"
 #include "nghttp2_net.h"
+#include "nghttp2_helper.h"
 
 size_t nghttp2_hd_huff_encode_count(const uint8_t *src, size_t len) {
   size_t i;
@@ -104,14 +105,14 @@ int nghttp2_hd_huff_encode(nghttp2_bufs *bufs, const uint8_t *src,
 }
 
 void nghttp2_hd_huff_decode_context_init(nghttp2_hd_huff_decode_context *ctx) {
-  ctx->fstate = 0;
-  ctx->flags = NGHTTP2_HUFF_ACCEPTED;
+  *ctx = (nghttp2_hd_huff_decode_context){0};
 }
 
-static nghttp2_ssize hd_huff_decode_fsm(nghttp2_hd_huff_decode_context *ctx,
-                                        nghttp2_buf *buf, const uint8_t *src,
-                                        const uint8_t *end, int final) {
-  nghttp2_huff_decode t = {ctx->fstate, ctx->flags, 0};
+static nghttp2_ssize hd_huff_decode_fsm(nghttp2_buf *buf, const uint8_t *src,
+                                        const uint8_t *end) {
+  nghttp2_huff_decode t = {
+    .flags = NGHTTP2_HUFF_ACCEPTED,
+  };
   uint8_t c;
   size_t srclen = (size_t)(end - src);
 
@@ -132,18 +133,11 @@ static nghttp2_ssize hd_huff_decode_fsm(nghttp2_hd_huff_decode_context *ctx,
     }
   }
 
-  ctx->fstate = t.fstate;
-  ctx->flags = t.flags;
-
-  if (final && !(ctx->flags & NGHTTP2_HUFF_ACCEPTED)) {
+  if (!(t.flags & NGHTTP2_HUFF_ACCEPTED)) {
     return NGHTTP2_ERR_HEADER_COMP;
   }
 
   return (nghttp2_ssize)srclen;
-}
-
-int nghttp2_hd_huff_decode_failure_state(nghttp2_hd_huff_decode_context *ctx) {
-  return ctx->fstate == 0x100;
 }
 
 static uint64_t load_uint64be(const uint8_t *src) {
@@ -180,7 +174,6 @@ nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
   size_t i;
   const uint8_t *end = src + srclen;
   const nghttp2_hpack_huffman_twlv_node *ent;
-  const nghttp2_hpack_huffman_twlv_seed *seed;
   uint8_t *p = buf->last;
   uint8_t sym;
   size_t nbread;
@@ -190,22 +183,48 @@ nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
   static const uint8_t start[] = {
     0, 0, 1, 22, 2, 9, 23, 40, 3, 6, 10, 15, 24, 31, 41, 56,
   };
-  uint8_t c, r;
-  size_t idx;
-  nghttp2_ssize nwrite;
+  uint64_t x;
+  size_t idx, left, n;
+  uint8_t r;
 
-  if (srclen < 8 || ctx->fstate == 0x100U) {
-    return hd_huff_decode_fsm(ctx, buf, src, end, fin);
+  if (fin && srclen < 8 && ctx->nbits == 0) {
+    return hd_huff_decode_fsm(buf, src, end);
   }
 
-  seed = &hpack_huffman_twlv_seed_table[ctx->fstate];
-  bits = (uint64_t)seed->code << 32;
-  nbits = seed->nbits;
+  bits = ctx->bits;
+  nbits = ctx->nbits;
 
-  for (; end - src >= 8;) {
-    bits |= load_uint64be(src) >> nbits;
-    src += (63 - nbits) >> 3;
-    nbits |= 56;
+  for (; src != end;) {
+    left = (size_t)(end - src);
+
+    if (left >= 8) {
+      bits |= load_uint64be(src) >> nbits;
+      src += (63 - nbits) >> 3;
+      nbits |= 56;
+    } else {
+      if (srclen >= 8) {
+        /* Load the last 8 bytes, and discard the bytes before src. */
+        x = load_uint64be(end - 8) << (64 - 8 * left);
+      } else {
+        x = 0;
+
+        for (i = 0; i < left; ++i) {
+          x |= (uint64_t)src[i] << (56 - 8 * i);
+        }
+      }
+
+      bits |= x >> nbits;
+      n = nghttp2_min_size((63 - nbits) >> 3, left);
+      src += n;
+      nbits += 8 * n;
+
+      /* There was room for another byte, which means that src == end.
+         Otherwise, we have at least 56 bits, which are enough for the
+         4 lookups below. */
+      if (nbits < 56) {
+        break;
+      }
+    }
 
     for (i = 0; i < 4; ++i) {
       ent = &hpack_huffman_twlv_table[bits >> 52];
@@ -228,7 +247,6 @@ nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
 
     nbread = hpack_huffman_twlv_decode_long((uint32_t)(bits >> 32), &sym);
     if (nbread == 0) {
-      ctx->fstate = 0x100U;
       return NGHTTP2_ERR_HEADER_COMP;
     }
 
@@ -237,43 +255,59 @@ nghttp2_ssize nghttp2_hd_huff_decode(nghttp2_hd_huff_decode_context *ctx,
     nbits -= nbread;
   }
 
-  src -= nbits >> 3;
-  nbits &= 7;
+  if (!fin) {
+    *ctx = (nghttp2_hd_huff_decode_context){
+      .bits = bits,
+      .nbits = nbits,
+    };
 
-  *ctx = (nghttp2_hd_huff_decode_context){
-    .flags = NGHTTP2_HUFF_ACCEPTED,
-  };
-
-  if (nbits) {
-    c = (uint8_t)(src[-1] & ((1U << nbits) - 1));
-    r = nbits & 3;
-    idx = (1U << r) | (size_t)(c >> (nbits - r));
-
-    ctx->fstate = start[idx];
-    /* accepted if all r bits are 1, or r == 0 */
-    ctx->flags = (idx & (idx + 1)) == 0 ? NGHTTP2_HUFF_ACCEPTED : 0;
-
-    /* If we have unread 4 bits or more, do FSM decode */
-    if (nbits & 4) {
-      t = huff_decode_table[ctx->fstate][c & 0xFU];
-      if (t.flags & NGHTTP2_HUFF_SYM) {
-        *p++ = t.sym;
-      }
-
-      ctx->fstate = t.fstate;
-      ctx->flags = t.flags;
-    }
-  } else if (src == end) {
     buf->last = p;
+
     return (nghttp2_ssize)srclen;
   }
 
-  buf->last = p;
+  /* A lookup consumes at most 12 bits.  Requiring 20 bits leaves at
+     least 8 bits, which produce at least 1 more byte in the estimated
+     decoded length.  Therefore, writing 2 bytes is always safe even
+     if only 1 symbol is decoded.  A long code is left to FSM. */
+  for (; nbits >= 20;) {
+    ent = &hpack_huffman_twlv_table[bits >> 52];
+    if (ent->n == 0) {
+      break;
+    }
 
-  nwrite = hd_huff_decode_fsm(ctx, buf, src, end, fin);
-  if (nwrite < 0) {
-    return nwrite;
+    memcpy(p, ent->syms, 2);
+    p += ent->n;
+    bits <<= ent->nbits;
+    nbits -= ent->nbits;
   }
+
+  /* Decode the remaining bits with FSM, which also verifies the end
+     of the string.  FSM processes 4 bits at a time, so consume the
+     first nbits % 4 bits with the start table.  They never produce a
+     symbol because the shortest code is 5 bits. */
+  r = nbits & 3;
+  idx = (1U << r) | (size_t)((bits >> 1) >> (63 - r));
+  bits <<= r;
+
+  t = (nghttp2_huff_decode){
+    .fstate = start[idx],
+    /* accepted if all r bits are 1, or r == 0 */
+    .flags = (idx & (idx + 1)) == 0 ? NGHTTP2_HUFF_ACCEPTED : 0,
+  };
+
+  for (nbits >>= 2; nbits; --nbits, bits <<= 4) {
+    t = huff_decode_table[t.fstate][bits >> 60];
+    if (t.flags & NGHTTP2_HUFF_SYM) {
+      *p++ = t.sym;
+    }
+  }
+
+  if (!(t.flags & NGHTTP2_HUFF_ACCEPTED)) {
+    return NGHTTP2_ERR_HEADER_COMP;
+  }
+
+  buf->last = p;
 
   return (nghttp2_ssize)srclen;
 }

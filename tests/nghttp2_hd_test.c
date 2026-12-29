@@ -1674,6 +1674,7 @@ void test_nghttp2_hd_huff_decode(void) {
   nghttp2_buf outbuf;
   uint8_t b[256];
   nghttp2_ssize len;
+  size_t i;
 
   nghttp2_buf_wrap_init(&outbuf, b, sizeof(b));
   nghttp2_hd_huff_decode_context_init(&ctx);
@@ -1692,15 +1693,20 @@ void test_nghttp2_hd_huff_decode(void) {
   /* Fully decoding EOS is error */
   nghttp2_buf_wrap_init(&outbuf, b, sizeof(b));
   nghttp2_hd_huff_decode_context_init(&ctx);
-  len = nghttp2_hd_huff_decode(&ctx, &outbuf, e, 2, 6);
+  len = nghttp2_hd_huff_decode(&ctx, &outbuf, e, 6, 1);
 
   assert_ptrdiff(NGHTTP2_ERR_HEADER_COMP, ==, len);
 
-  /* Check failure state */
   nghttp2_buf_wrap_init(&outbuf, b, sizeof(b));
   nghttp2_hd_huff_decode_context_init(&ctx);
-  len = nghttp2_hd_huff_decode(&ctx, &outbuf, e, 5, 0);
 
-  assert_ptrdiff(5, ==, len);
-  assert_true(nghttp2_hd_huff_decode_failure_state(&ctx));
+  for (i = 0; i < sizeof(e); ++i) {
+    len = nghttp2_hd_huff_decode(&ctx, &outbuf, e + i, 1, i + 1 == sizeof(e));
+
+    if (i + 1 == sizeof(e)) {
+      assert_ptrdiff(NGHTTP2_ERR_HEADER_COMP, ==, len);
+    } else {
+      assert_ptrdiff(0, <=, len);
+    }
+  }
 }
