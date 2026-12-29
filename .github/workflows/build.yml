@@ -620,7 +620,7 @@ jobs:
         cmake --build build
         cmake --build build --target check
 
-  release:
+  release-build:
     if: github.ref_type == 'tag'
 
     needs:
@@ -629,34 +629,285 @@ jobs:
     - build-windows
 
     permissions:
+      contents: read
+
+    runs-on: ubuntu-26.04
+
+    env:
+      NGHTTP2_RELEASE_TAG: ${{ github.ref_name }}
+
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - name: Make artifacts
+      run: |
+        ver="$NGHTTP2_RELEASE_TAG"
+
+        expected_commit=$(git rev-parse "${EXPECTED_RELEASE_SHA}^{commit}")
+        actual_commit=$(git rev-parse HEAD)
+        if [[ "$actual_commit" != "$expected_commit" ]]; then
+          echo "Release checkout does not match the triggering commit" >&2
+          exit 1
+        fi
+
+        prev_ver=$(git tag --sort v:refname | grep -v -F -e "${ver}" | \
+                   grep 'v[0-9]\+\.[0-9]\+\.0' | tail -n1)
+
+        ./makerelease.sh "${ver}" "${prev_ver}"
+
+        actual_commit=$(git rev-parse HEAD)
+        if [[ "$actual_commit" != "$expected_commit" ]]; then
+          echo "Release checkout changed while building artifacts" >&2
+          exit 1
+        fi
+      env:
+        EXPECTED_RELEASE_SHA: ${{ github.sha }}
+        NGHTTP2_SKIP_SIGNING: 1
+    - name: Stage unsigned release artifacts
+      env:
+        EXPECTED_RELEASE_TAG: ${{ github.ref_name }}
+        EXPECTED_RELEASE_SHA: ${{ github.sha }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        v="${NGHTTP2_RELEASE_TAG#?}"
+        archives=(
+          "nghttp2-${v}.tar.bz2"
+          "nghttp2-${v}.tar.gz"
+          "nghttp2-${v}.tar.xz"
+        )
+        files=(
+          checksums.txt
+          "${archives[@]}"
+        )
+
+        mkdir unsigned-release-assets
+        for file in "${files[@]}"; do
+          if [[ ! -f "$file" || -L "$file" ]]; then
+            echo "Missing or invalid release artifact: $file" >&2
+            exit 1
+          fi
+          cp -- "$file" "unsigned-release-assets/$file"
+        done
+        printf 'tag=%s\nsha=%s\n' "$EXPECTED_RELEASE_TAG" "$EXPECTED_RELEASE_SHA" > \
+          unsigned-release-assets/release-metadata.txt
+    - name: Upload unsigned release artifacts
+      id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: unsigned-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+        path: unsigned-release-assets/
+        if-no-files-found: error
+        retention-days: 30 # Keep handoffs for selective workflow reruns.
+        compression-level: 0
+
+  release-sign:
+    if: github.ref_type == 'tag'
+
+    needs:
+    - release-build
+
+    permissions: {}
+
+    runs-on: ubuntu-26.04
+
+    env:
+      NGHTTP2_RELEASE_TAG: ${{ github.ref_name }}
+
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+
+    steps:
+    - name: Require unsigned release artifact ID
+      env:
+        RELEASE_ARTIFACT_ID: ${{ needs.release-build.outputs.artifact-id }}
+      shell: bash
+      run: |
+        # Without an ID, download-artifact would select all artifacts in the run.
+        if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+          echo 'Expected one unsigned release artifact ID' >&2
+          exit 1
+        fi
+    - name: Download unsigned release artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ needs.release-build.outputs.artifact-id }}
+        path: unsigned-release-assets
+        merge-multiple: true
+        digest-mismatch: error
+    - name: Verify unsigned release artifacts
+      env:
+        EXPECTED_RELEASE_TAG: ${{ github.ref_name }}
+        EXPECTED_RELEASE_SHA: ${{ github.sha }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        v="${NGHTTP2_RELEASE_TAG#?}"
+        archives=(
+          "nghttp2-${v}.tar.bz2"
+          "nghttp2-${v}.tar.gz"
+          "nghttp2-${v}.tar.xz"
+        )
+        files=(
+          checksums.txt
+          release-metadata.txt
+          "${archives[@]}"
+        )
+
+        printf '%s\n' "${files[@]}" | LC_ALL=C sort > "$RUNNER_TEMP/expected-release-files"
+        find unsigned-release-assets -mindepth 1 -maxdepth 1 -printf '%f\n' | \
+          LC_ALL=C sort > "$RUNNER_TEMP/actual-release-files"
+        diff -u "$RUNNER_TEMP/expected-release-files" "$RUNNER_TEMP/actual-release-files"
+
+        for file in "${files[@]}"; do
+          if [[ ! -f "unsigned-release-assets/$file" || \
+                -L "unsigned-release-assets/$file" ]]; then
+            echo "Missing or invalid release artifact: $file" >&2
+            exit 1
+          fi
+        done
+
+        printf 'tag=%s\nsha=%s\n' "$EXPECTED_RELEASE_TAG" "$EXPECTED_RELEASE_SHA" | \
+          diff -u - unsigned-release-assets/release-metadata.txt
+        (cd unsigned-release-assets && sha256sum -- "${archives[@]}") | \
+          diff -u - unsigned-release-assets/checksums.txt
+    - name: Sign release artifacts
+      env:
+        GPG_KEY: ${{ secrets.GPG_KEY }}
+        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        echo -n "$GPG_KEY" | gpg --batch --pinentry-mode loopback --import
+
+        v="${NGHTTP2_RELEASE_TAG#?}"
+        for file in \
+          "nghttp2-${v}.tar.bz2" \
+          "nghttp2-${v}.tar.gz" \
+          "nghttp2-${v}.tar.xz"; do
+          echo -n "$GPG_PASSPHRASE" | \
+            gpg --batch --passphrase-fd 0 --pinentry-mode loopback --armor \
+              --detach-sign "unsigned-release-assets/$file"
+          gpg --batch --verify \
+            "unsigned-release-assets/$file.asc" "unsigned-release-assets/$file"
+        done
+    - name: Stage signed release artifacts
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        v="${NGHTTP2_RELEASE_TAG#?}"
+        files=(
+          checksums.txt
+          "nghttp2-${v}.tar.bz2"
+          "nghttp2-${v}.tar.bz2.asc"
+          "nghttp2-${v}.tar.gz"
+          "nghttp2-${v}.tar.gz.asc"
+          "nghttp2-${v}.tar.xz"
+          "nghttp2-${v}.tar.xz.asc"
+        )
+
+        mkdir signed-release-assets
+        for file in "${files[@]}"; do
+          if [[ ! -f "unsigned-release-assets/$file" || \
+                -L "unsigned-release-assets/$file" ]]; then
+            echo "Missing or invalid release artifact: $file" >&2
+            exit 1
+          fi
+          cp -- "unsigned-release-assets/$file" "signed-release-assets/$file"
+        done
+    - name: Upload signed release artifacts
+      id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: signed-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+        path: signed-release-assets/
+        if-no-files-found: error
+        retention-days: 30 # Keep handoffs for selective workflow reruns.
+        compression-level: 0
+
+  release-publish:
+    if: github.ref_type == 'tag'
+
+    needs:
+    - release-sign
+
+    permissions:
       contents: write
 
     runs-on: ubuntu-26.04
 
+    env:
+      NGHTTP2_RELEASE_TAG: ${{ github.ref_name }}
+
     steps:
-    - uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-        submodules: recursive
-    - name: Make artifacts
-      run: |
-        ver='${{ github.ref_name }}'
-
-        prev_ver=$(git tag --sort v:refname | grep -v -F "${ver}" | \
-                   grep 'v[0-9]\+\.[0-9]\+\.0' | tail -n1)
-
-        echo -n "$GPG_KEY" | gpg --batch --pinentry-mode loopback --import
-        ./makerelease.sh "${ver}" "${prev_ver}"
+    - name: Require signed release artifact ID
       env:
-        GPG_KEY: ${{ secrets.GPG_KEY }}
-        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        RELEASE_ARTIFACT_ID: ${{ needs.release-sign.outputs.artifact-id }}
+      shell: bash
+      run: |
+        # Without an ID, download-artifact would select all artifacts in the run.
+        if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+          echo 'Expected one signed release artifact ID' >&2
+          exit 1
+        fi
+    - name: Download release artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ needs.release-sign.outputs.artifact-id }}
+        path: release-assets
+        merge-multiple: true
+        digest-mismatch: error
+    - name: Verify release artifacts
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        v="${NGHTTP2_RELEASE_TAG#?}"
+        archives=(
+          "nghttp2-${v}.tar.bz2"
+          "nghttp2-${v}.tar.gz"
+          "nghttp2-${v}.tar.xz"
+        )
+        files=(
+          checksums.txt
+          "nghttp2-${v}.tar.bz2"
+          "nghttp2-${v}.tar.bz2.asc"
+          "nghttp2-${v}.tar.gz"
+          "nghttp2-${v}.tar.gz.asc"
+          "nghttp2-${v}.tar.xz"
+          "nghttp2-${v}.tar.xz.asc"
+        )
+
+        printf '%s\n' "${files[@]}" | LC_ALL=C sort > "$RUNNER_TEMP/expected-release-files"
+        find release-assets -mindepth 1 -maxdepth 1 -printf '%f\n' | \
+          LC_ALL=C sort > "$RUNNER_TEMP/actual-release-files"
+        diff -u "$RUNNER_TEMP/expected-release-files" "$RUNNER_TEMP/actual-release-files"
+
+        for file in "${files[@]}"; do
+          if [[ ! -f "release-assets/$file" || -L "release-assets/$file" ]]; then
+            echo "Missing or invalid release artifact: $file" >&2
+            exit 1
+          fi
+        done
+        (cd release-assets && sha256sum -- "${archives[@]}") | \
+          diff -u - release-assets/checksums.txt
     - name: Make release
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       with:
         script: |
           const fs = require('fs')
 
-          let ver = '${{ github.ref_name }}'
+          const ver = process.env.NGHTTP2_RELEASE_TAG
 
           let {data: release} = await github.rest.repos.createRelease({
             owner: context.repo.owner,
@@ -686,6 +937,6 @@ jobs:
               repo: context.repo.repo,
               release_id: release.id,
               name: elem,
-              data: fs.readFileSync(elem),
+              data: fs.readFileSync(`release-assets/${elem}`),
             })
           ))
