@@ -493,15 +493,6 @@ def print_twlv_long_code_table(sym_tbl):
 
     return long_syms
 
-def print_twlv_seed_table(node, path, nbits):
-    if node.term is not None:
-        return
-
-    print('''{{0x{:08x}, {}}},'''.format(path << (32 - nbits), nbits))
-
-    print_twlv_seed_table(node.left, path << 1, nbits + 1)
-    print_twlv_seed_table(node.right, path << 1 | 1, nbits + 1)
-
 def _twlv_start_table(node, nbits):
     res = [(nbits, node.id)]
 
@@ -613,19 +604,6 @@ const uint8_t hpack_huffman_twlv_long_code_syms[] = {''')
     for sym in twlv_long_syms:
         sys.stdout.write("0x{:02X}, ".format(sym))
     print()
-    print('};')
-    print()
-
-    print('''\
-typedef struct {
-    uint32_t code;
-    uint8_t nbits;
-} nghttp2_hpack_huffman_twlv_seed;
-''')
-
-    print('''\
-const nghttp2_hpack_huffman_twlv_seed hpack_huffman_twlv_seed_table[] = {''')
-    print_twlv_seed_table(ctx.root, 0, 0)
     print('};')
     print()
 
