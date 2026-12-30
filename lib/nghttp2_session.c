@@ -2947,6 +2947,18 @@ static nghttp2_ssize nghttp2_session_mem_send_internal(nghttp2_session *session,
                  can send request again. */
               error_code = NGHTTP2_REFUSED_STREAM;
             }
+          } else if (session->server) {
+            nghttp2_stream *stream;
+
+            /* A push response that cannot be sent leaves the promised
+               stream reserved forever.  The client has already seen
+               PUSH_PROMISE, so reset the stream. */
+            stream =
+              nghttp2_session_get_stream(session, item->frame.hd.stream_id);
+            if (stream && stream->state == NGHTTP2_STREAM_RESERVED) {
+              rv2 = nghttp2_session_add_rst_stream(
+                session, item->frame.hd.stream_id, NGHTTP2_REFUSED_STREAM);
+            }
           }
           break;
         case NGHTTP2_PUSH_PROMISE:
