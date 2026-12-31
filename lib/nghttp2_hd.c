@@ -826,22 +826,11 @@ static void emit_header(nghttp2_hd_nv *nv_out, nghttp2_hd_nv *nv) {
   *nv_out = *nv;
 }
 
-static size_t count_encoded_length(size_t n, size_t prefix) {
-  size_t k = (size_t)((1 << prefix) - 1);
-  size_t len = 0;
-
-  if (n < k) {
-    return 1;
-  }
-
-  n -= k;
-  ++len;
-
-  for (; n >= 128; n >>= 7, ++len)
-    ;
-
-  return len + 1;
-}
+/* sb[16] holds any encoded 64-bit size_t (at most 1 + ceil(64 / 7) = 11
+   bytes). */
+#if SIZE_MAX > UINT64_MAX
+#  error "sb[16] requires size_t <= 64 bits"
+#endif
 
 static size_t encode_length(uint8_t *buf, size_t n, size_t prefix) {
   size_t k = (size_t)((1 << prefix) - 1);
@@ -958,17 +947,11 @@ static int emit_table_size(nghttp2_bufs *bufs, size_t table_size) {
 
   DEBUGF("deflatehd: emit table_size=%zu\n", table_size);
 
-  blocklen = count_encoded_length(table_size, 5);
-
-  if (sizeof(sb) < blocklen) {
-    return NGHTTP2_ERR_HEADER_COMP;
-  }
-
   bufp = sb;
 
   *bufp = 0x20U;
 
-  encode_length(bufp, table_size, 5);
+  blocklen = encode_length(bufp, table_size, 5);
 
   rv = nghttp2_bufs_add(bufs, sb, blocklen);
   if (rv != 0) {
@@ -984,17 +967,11 @@ static int emit_indexed_block(nghttp2_bufs *bufs, size_t idx) {
   uint8_t sb[16];
   uint8_t *bufp;
 
-  blocklen = count_encoded_length(idx + 1, 7);
-
-  DEBUGF("deflatehd: emit indexed index=%zu, %zu bytes\n", idx, blocklen);
-
-  if (sizeof(sb) < blocklen) {
-    return NGHTTP2_ERR_HEADER_COMP;
-  }
-
   bufp = sb;
   *bufp = 0x80U;
-  encode_length(bufp, idx + 1, 7);
+  blocklen = encode_length(bufp, idx + 1, 7);
+
+  DEBUGF("deflatehd: emit indexed index=%zu, %zu bytes\n", idx, blocklen);
 
   rv = nghttp2_bufs_add(bufs, sb, blocklen);
   if (rv != 0) {
@@ -1020,19 +997,13 @@ static int emit_string(nghttp2_bufs *bufs, const uint8_t *str, size_t len) {
     enclen = len;
   }
 
-  blocklen = count_encoded_length(enclen, 7);
+  bufp = sb;
+  *bufp = huffman ? 1 << 7 : 0;
+  blocklen = encode_length(bufp, enclen, 7);
 
   DEBUGF("deflatehd: emit string str=%.*s, length=%zu, huffman=%d, "
          "encoded_length=%zu\n",
          (int)len, (const char *)str, len, huffman, enclen);
-
-  if (sizeof(sb) < blocklen) {
-    return NGHTTP2_ERR_HEADER_COMP;
-  }
-
-  bufp = sb;
-  *bufp = huffman ? 1 << 7 : 0;
-  encode_length(bufp, enclen, 7);
 
   rv = nghttp2_bufs_add(bufs, sb, blocklen);
   if (rv != 0) {
@@ -1082,17 +1053,11 @@ static int emit_indname_block(nghttp2_bufs *bufs, size_t idx,
   DEBUGF("deflatehd: emit indname index=%zu, valuelen=%zu, indexing_mode=%d\n",
          idx, nv->valuelen, indexing_mode);
 
-  blocklen = count_encoded_length(idx + 1, prefixlen);
-
-  if (sizeof(sb) < blocklen) {
-    return NGHTTP2_ERR_HEADER_COMP;
-  }
-
   bufp = sb;
 
   *bufp = pack_first_byte(indexing_mode);
 
-  encode_length(bufp, idx + 1, prefixlen);
+  blocklen = encode_length(bufp, idx + 1, prefixlen);
 
   rv = nghttp2_bufs_add(bufs, sb, blocklen);
   if (rv != 0) {
