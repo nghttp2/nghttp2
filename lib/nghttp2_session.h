@@ -501,7 +501,8 @@ int nghttp2_session_add_goaway(nghttp2_session *session, int32_t last_stream_id,
  */
 int nghttp2_session_add_window_update(nghttp2_session *session, uint8_t flags,
                                       int32_t stream_id,
-                                      int32_t window_size_increment);
+                                      int32_t window_size_increment,
+                                      int32_t recv_credit);
 
 /*
  * Adds SETTINGS frame.
