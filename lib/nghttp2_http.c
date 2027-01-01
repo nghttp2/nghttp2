@@ -331,7 +331,7 @@ static int http_request_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv,
     }
     break;
   case NGHTTP2_TOKEN_CONTENT_LENGTH: {
-    if (stream->content_length != -1) {
+    if (trailer || stream->content_length != -1) {
       return NGHTTP2_ERR_HTTP_HEADER;
     }
     stream->content_length = parse_uint(nv->value->base, nv->value->len);
@@ -348,7 +348,7 @@ static int http_request_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv,
   case NGHTTP2_TOKEN_UPGRADE:
     return NGHTTP2_ERR_HTTP_HEADER;
   case NGHTTP2_TOKEN_TE:
-    if (!lstrieq("trailers", nv->value->base, nv->value->len)) {
+    if (trailer || !lstrieq("trailers", nv->value->base, nv->value->len)) {
       return NGHTTP2_ERR_HTTP_HEADER;
     }
     break;
@@ -389,7 +389,8 @@ static int http_request_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv,
   return 0;
 }
 
-static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv) {
+static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv,
+                                   int trailer) {
   switch (nv->token) {
   case NGHTTP2_TOKEN__STATUS: {
     if (!check_pseudo_header(stream, nv, NGHTTP2_HTTP_FLAG__STATUS)) {
@@ -402,6 +403,9 @@ static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv) {
     break;
   }
   case NGHTTP2_TOKEN_CONTENT_LENGTH: {
+    if (trailer) {
+      return NGHTTP2_ERR_HTTP_HEADER;
+    }
     if (stream->status_code == 204 &&
         !(stream->http_flags & NGHTTP2_HTTP_FLAG_METH_CONNECT)) {
       /* content-length header field in 204 response is prohibited by
@@ -442,7 +446,7 @@ static int http_response_on_header(nghttp2_stream *stream, nghttp2_hd_nv *nv) {
   case NGHTTP2_TOKEN_UPGRADE:
     return NGHTTP2_ERR_HTTP_HEADER;
   case NGHTTP2_TOKEN_TE:
-    if (!lstrieq("trailers", nv->value->base, nv->value->len)) {
+    if (trailer || !lstrieq("trailers", nv->value->base, nv->value->len)) {
       return NGHTTP2_ERR_HTTP_HEADER;
     }
     break;
@@ -541,7 +545,7 @@ int nghttp2_http_on_header(nghttp2_session *session, nghttp2_stream *stream,
                                     session->pending_enable_connect_protocol);
   }
 
-  return http_response_on_header(stream, nv);
+  return http_response_on_header(stream, nv, trailer);
 }
 
 int nghttp2_http_on_request_headers(nghttp2_stream *stream,

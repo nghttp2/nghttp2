@@ -144,4 +144,64 @@ void test_nghttp2_http_on_header(void) {
 
     nghttp2_session_del(session);
   }
+
+  {
+    /* content-length and te must be rejected in request trailers. */
+    nghttp2_session_server_new(&session, &callbacks, NULL);
+    stream = open_recv_stream(session, 1);
+
+    rv = nghttp2_http_on_header(
+      session, stream, &frame,
+      &(nghttp2_hd_nv){
+        .name = &(nghttp2_rcbuf)MAKE_RCBUF("content-length"),
+        .value = &(nghttp2_rcbuf)MAKE_RCBUF("5"),
+        .token = NGHTTP2_TOKEN_CONTENT_LENGTH,
+      },
+      /* trailer = */ 1);
+
+    assert_int(NGHTTP2_ERR_HTTP_HEADER, ==, rv);
+
+    rv =
+      nghttp2_http_on_header(session, stream, &frame,
+                             &(nghttp2_hd_nv){
+                               .name = &(nghttp2_rcbuf)MAKE_RCBUF("te"),
+                               .value = &(nghttp2_rcbuf)MAKE_RCBUF("trailers"),
+                               .token = NGHTTP2_TOKEN_TE,
+                             },
+                             /* trailer = */ 1);
+
+    assert_int(NGHTTP2_ERR_HTTP_HEADER, ==, rv);
+
+    nghttp2_session_del(session);
+  }
+
+  {
+    /* content-length and te must be rejected in response trailers. */
+    nghttp2_session_client_new(&session, &callbacks, NULL);
+    stream = open_sent_stream(session, 1);
+
+    rv = nghttp2_http_on_header(
+      session, stream, &frame,
+      &(nghttp2_hd_nv){
+        .name = &(nghttp2_rcbuf)MAKE_RCBUF("content-length"),
+        .value = &(nghttp2_rcbuf)MAKE_RCBUF("5"),
+        .token = NGHTTP2_TOKEN_CONTENT_LENGTH,
+      },
+      /* trailer = */ 1);
+
+    assert_int(NGHTTP2_ERR_HTTP_HEADER, ==, rv);
+
+    rv =
+      nghttp2_http_on_header(session, stream, &frame,
+                             &(nghttp2_hd_nv){
+                               .name = &(nghttp2_rcbuf)MAKE_RCBUF("te"),
+                               .value = &(nghttp2_rcbuf)MAKE_RCBUF("trailers"),
+                               .token = NGHTTP2_TOKEN_TE,
+                             },
+                             /* trailer = */ 1);
+
+    assert_int(NGHTTP2_ERR_HTTP_HEADER, ==, rv);
+
+    nghttp2_session_del(session);
+  }
 }
